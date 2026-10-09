@@ -1,0 +1,33 @@
+; Risico — Godot 4.2 project
+
+config_version=5
+
+[application]
+
+config/name="Risico"
+config/description="A Risk-alike for phones. Nocturne styling."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.2", "GL Compatibility")
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=440
+window/size/viewport_height=950
+window/size/window_width_override=440
+window/size/window_height_override=950
+window/handheld/orientation=1
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=1
+textures/vram_compression/import_etc2_astc=true
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=false
+

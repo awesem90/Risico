@@ -1,0 +1,10 @@
+# Godot editor cache
+game/.godot/
+*.import.tmp
+
+# Build output
+build/
+
+# Large binaries (Godot editor, export templates, helper tools) - fetch locally
+tools/
+*.exe
