@@ -19,6 +19,13 @@ const TAP_SLOP := 4.0
 
 const BADGE_RADIUS := 10.5
 
+## The continent artwork behind the territories, and where it lands in world
+## space. The rect was fitted by eye so each painted continent sits under its
+## block of territories; the art is wider than the board, hence the x stretch.
+const MAP_ART := preload("res://assets/risk_map_board.png")
+const MAP_ART_RECT := Rect2(10.0, 25.0, 950.0, 567.0)
+const MAP_ART_TINT := Color(1.0, 1.0, 1.0, 0.5)
+
 var state: GameState
 var selected := ""
 var source := ""
@@ -245,6 +252,11 @@ func _draw() -> void:
 	if state == null:
 		return
 	_draw_grid()
+	draw_texture_rect(
+		MAP_ART,
+		Rect2(to_screen(MAP_ART_RECT.position), MAP_ART_RECT.size * view_scale),
+		false, MAP_ART_TINT
+	)
 	_draw_links()
 	_draw_territories()
 	_draw_arrow()
