@@ -43,7 +43,7 @@ if (-not (Test-Path $exe)) { throw "export produced no executable" }
 Write-Host "==> exporting android"
 # apksigner finds Java through JAVA_HOME, not Godot's editor setting; without it
 # the export still writes an apk, but an unsigned one that won't install.
-$env:JAVA_HOME = "D:\Program Files\Android\Android Studio\jbr"
+$env:JAVA_HOME = "D:\dev\jdk17"
 $apk = Join-Path $outDir "Risico.apk"
 if (Test-Path $apk) { Remove-Item $apk }
 & $godot --headless --path $project --export-debug "Android" $apk
