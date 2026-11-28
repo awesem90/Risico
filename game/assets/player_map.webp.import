@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b54jxdpnsomxc"
-path="res://.godot/imported/risk_map_board.png-28885341f7324f515c53e99d4cd28875.ctex"
+uid="uid://b2k88ifw8wigj"
+path="res://.godot/imported/player_map.webp-ee3e587b6551a699f298c18916430a3f.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/risk_map_board.png"
-dest_files=["res://.godot/imported/risk_map_board.png-28885341f7324f515c53e99d4cd28875.ctex"]
+source_file="res://assets/player_map.webp"
+dest_files=["res://.godot/imported/player_map.webp-ee3e587b6551a699f298c18916430a3f.ctex"]
 
 [params]
 

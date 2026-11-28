@@ -19,12 +19,13 @@ const TAP_SLOP := 4.0
 
 const BADGE_RADIUS := 10.5
 
-## The continent artwork behind the territories, and where it lands in world
-## space. The rect was fitted by eye so each painted continent sits under its
-## block of territories; the art is wider than the board, hence the x stretch.
-const MAP_ART := preload("res://assets/risk_map_board.png")
-const MAP_ART_RECT := Rect2(10.0, 25.0, 950.0, 567.0)
-const MAP_ART_TINT := Color(1.0, 1.0, 1.0, 0.5)
+## The player map behind the territories, and where it lands in world space.
+## The rect was fitted by eye so each painted continent sits under its block
+## of territories. The art carries its own ocean, so it is dimmed rather than
+## keyed, to keep the seat colours and garrison badges readable on top.
+const MAP_ART := preload("res://assets/player_map.webp")
+const MAP_ART_RECT := Rect2(39.0, 30.0, 900.0, 568.0)
+const MAP_ART_TINT := Color(1.0, 1.0, 1.0, 0.55)
 
 var state: GameState
 var selected := ""
