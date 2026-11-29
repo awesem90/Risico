@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://bcnps38wyj2p"
-path="res://.godot/imported/Inter-Regular.ttf-7a2536834cc6d6e7610f4d2b572eed40.fontdata"
+uid="uid://b7neualuj8mw6"
+path="res://.godot/imported/LibreFranklin.ttf-045d464ee3fc857be6c9e654863169d5.fontdata"
 
 [deps]
 
-source_file="res://fonts/Inter-Regular.ttf"
-dest_files=["res://.godot/imported/Inter-Regular.ttf-7a2536834cc6d6e7610f4d2b572eed40.fontdata"]
+source_file="res://fonts/LibreFranklin.ttf"
+dest_files=["res://.godot/imported/LibreFranklin.ttf-045d464ee3fc857be6c9e654863169d5.fontdata"]
 
 [params]
 

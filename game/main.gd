@@ -18,6 +18,15 @@ const PHASE_TITLES := {
 	GameState.PHASE_FORTIFY: "Tidy the borders",
 }
 
+## The section line in the kicker above each headline.
+const PHASE_SECTIONS := {
+	GameState.PHASE_CLAIM: "Claiming the world",
+	GameState.PHASE_PLACE: "Stationing",
+	GameState.PHASE_DEPLOY: "Reinforcements",
+	GameState.PHASE_ATTACK: "The attack",
+	GameState.PHASE_FORTIFY: "Fortifying",
+}
+
 var gs: GameState
 var bots: Dictionary = {}
 var player_count := 6
@@ -37,7 +46,7 @@ var kicker: Label
 var title: Label
 var seat_pill: Label
 var seat_note: Label
-var chips: HBoxContainer
+var chips: GridContainer
 var phase_row: HBoxContainer
 var hint: Label
 var primary: Button
@@ -140,8 +149,7 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 				var info := gs.attack(id, target)
 				if not info.is_empty():
 					var built := _build_combat_panel(info)
-					_fill_dice(built["atk"], info["atk"], true)
-					_fill_dice(built["def"], info["def"], false)
+					_settle_dice(built, info)
 					(built["result"] as Label).text = info["text"]
 					(built["title"] as Label).text = (
 						"Territory taken" if info["captured"] else "They held"
@@ -216,46 +224,68 @@ func _build() -> void:
 	add_child(overlay)
 
 
+## The masthead and the headline: app mark, whose move it is, then a kicker,
+## the phase as a headline, and the latest event as an italic deck.
 func _build_header() -> Control:
 	var wrap := MarginContainer.new()
-	wrap.add_theme_constant_override("margin_left", 16)
-	wrap.add_theme_constant_override("margin_right", 16)
-	wrap.add_theme_constant_override("margin_top", 2)
-	wrap.add_theme_constant_override("margin_bottom", 8)
+	wrap.add_theme_constant_override("margin_left", 18)
+	wrap.add_theme_constant_override("margin_right", 18)
+	wrap.add_theme_constant_override("margin_top", 0)
+	wrap.add_theme_constant_override("margin_bottom", 10)
 
-	var row := Kit.hbox(10)
-	var left := Kit.vbox(3)
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	kicker = Kit.kicker("Turn 1")
-	title = Kit.label("Place your armies", 20, Palette.TEXT, "medium")
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	left.add_child(kicker)
-	left.add_child(title)
+	var col := Kit.vbox(6)
 
-	var right := Kit.vbox(4)
-	right.alignment = BoxContainer.ALIGNMENT_BEGIN
-	var pill := Kit.panel(Color(0, 0, 0, 0), Palette.BORDER_MID, 999, 8)
-	pill.size_flags_horizontal = Control.SIZE_SHRINK_END
-	seat_pill = Kit.label("Rook", 11, Palette.TEXT_BRIGHT)
-	pill.add_child(seat_pill)
-	seat_note = Kit.label("your move", 10, Palette.TEXT_DIM)
+	var mast := Kit.hbox(9)
+	var tile := Kit.panel(Color.WHITE, Palette.BORDER, 7, 0)
+	tile.custom_minimum_size = Vector2(28, 28)
+	var r := Kit.label("R", 19, Palette.INK, "serif")
+	r.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tile.add_child(r)
+	mast.add_child(tile)
+	var brand := Kit.label("Risico", 18, Palette.INK, "italic")
+	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mast.add_child(brand)
+	var who := Kit.vbox(0)
+	seat_pill = Kit.label("Rook", 13, Palette.INK, "bold")
+	seat_pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	seat_note = Kit.label("your move", 12, Palette.TEXT_MUTED, "italic")
 	seat_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right.add_child(pill)
-	right.add_child(seat_note)
+	who.add_child(seat_pill)
+	who.add_child(seat_note)
+	mast.add_child(who)
+	col.add_child(mast)
 
-	row.add_child(left)
-	row.add_child(right)
-	wrap.add_child(row)
+	col.add_child(Kit.spacer(4.0))
+	kicker = Kit.kicker("Turn 1", Palette.ACCENT_300)
+	col.add_child(kicker)
+	title = Kit.label("Place your armies", 31, Palette.INK, "display")
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	col.add_child(title)
+	ticker = Kit.label("", 14, Palette.TEXT_MUTED, "italic")
+	ticker.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ticker.custom_minimum_size = Vector2(0, 38)
+	ticker.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	ticker.max_lines_visible = 2
+	col.add_child(ticker)
+
+	wrap.add_child(col)
 	return wrap
 
 
+## The standings: a heavy rule, then the table of seats.
 func _build_chips() -> Control:
 	var wrap := MarginContainer.new()
-	wrap.add_theme_constant_override("margin_left", 16)
-	wrap.add_theme_constant_override("margin_right", 16)
-	wrap.add_theme_constant_override("margin_bottom", 8)
-	chips = Kit.hbox(5)
-	wrap.add_child(chips)
+	wrap.add_theme_constant_override("margin_left", 18)
+	wrap.add_theme_constant_override("margin_right", 18)
+	wrap.add_theme_constant_override("margin_bottom", 10)
+	var col := Kit.vbox(0)
+	col.add_child(Kit.rule(true))
+	chips = GridContainer.new()
+	chips.columns = 3
+	chips.add_theme_constant_override("h_separation", 14)
+	chips.add_theme_constant_override("v_separation", 0)
+	col.add_child(chips)
+	wrap.add_child(col)
 	return wrap
 
 
@@ -281,36 +311,23 @@ func _build_map() -> Control:
 		b.text = spec[0]
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(34, 34)
-		b.add_theme_font_override("font", Kit.font("medium"))
-		b.add_theme_font_size_override("font_size", 15 if spec[0] != "FIT" else 9)
-		var ink: Color = Palette.ACCENT if spec[0] == "FIT" else Palette.TEXT_BRIGHT
-		b.add_theme_color_override("font_color", ink)
-		b.add_theme_color_override("font_hover_color", Palette.ACCENT_300)
-		b.add_theme_color_override("font_pressed_color", Palette.ACCENT_300)
-		var box := Kit.flat(Palette.with_alpha(Palette.BG, 0.82), Palette.BORDER_MID)
+		b.add_theme_font_override("font", Kit.font("bold"))
+		b.add_theme_font_size_override("font_size", 16 if spec[0] != "FIT" else 9)
+		b.add_theme_color_override("font_color", Palette.INK)
+		b.add_theme_color_override("font_hover_color", Palette.INK)
+		b.add_theme_color_override("font_pressed_color", Palette.BG)
+		var box := Kit.flat(Palette.with_alpha(Palette.BG, 0.92), Palette.INK, 999)
 		box.content_margin_left = 0
 		box.content_margin_right = 0
 		b.add_theme_stylebox_override("normal", box)
-		b.add_theme_stylebox_override("hover", Kit.flat(Palette.PANEL, Palette.BORDER_HI))
-		b.add_theme_stylebox_override("pressed", Kit.flat(Palette.PANEL, Palette.ACCENT))
+		b.add_theme_stylebox_override("hover", box)
+		var down := Kit.flat(Palette.INK, Palette.INK, 999)
+		down.content_margin_left = 0
+		down.content_margin_right = 0
+		b.add_theme_stylebox_override("pressed", down)
 		b.pressed.connect(spec[1])
 		tools.add_child(b)
 	map.add_child(tools)
-
-	# Running commentary, bottom left.
-	var tick_panel := Kit.panel(Palette.with_alpha(Palette.PANEL, 0.86), Palette.BORDER, 8, 8)
-	tick_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	tick_panel.offset_left = 10
-	tick_panel.offset_top = -58
-	tick_panel.offset_bottom = -10
-	tick_panel.offset_right = 248
-	tick_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ticker = Kit.label("", 11, Palette.TEXT_MUTED)
-	ticker.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ticker.custom_minimum_size = Vector2(220, 0)
-	ticker.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	tick_panel.add_child(ticker)
-	map.add_child(tick_panel)
 	return map
 
 
@@ -318,47 +335,41 @@ func _build_bottom() -> Control:
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Palette.PANEL
-	sb.border_color = Palette.BORDER
-	sb.border_width_top = 1
-	sb.content_margin_left = 14
-	sb.content_margin_right = 14
-	sb.content_margin_top = 10
+	sb.border_color = Palette.INK
+	sb.border_width_top = Palette.RULE_HEAVY
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 4
 	sb.content_margin_bottom = 16
 	panel.add_theme_stylebox_override("panel", sb)
 
-	var col := Kit.vbox(11)
+	var col := Kit.vbox(10)
 
-	# Phase selector - a pill track with three segments.
+	# Phase selector - section tabs, the way a paper heads its sections.
 	var track := PanelContainer.new()
 	var tsb := StyleBoxFlat.new()
-	tsb.bg_color = Palette.DEEP
+	tsb.bg_color = Color(0, 0, 0, 0)
 	tsb.border_color = Palette.BORDER
-	tsb.set_border_width_all(1)
-	tsb.set_corner_radius_all(999)
-	tsb.content_margin_left = 3
-	tsb.content_margin_right = 3
-	tsb.content_margin_top = 3
-	tsb.content_margin_bottom = 3
+	tsb.border_width_bottom = 1
 	track.add_theme_stylebox_override("panel", tsb)
 	phase_row = Kit.hbox(4)
 	track.add_child(phase_row)
 	col.add_child(track)
 
 	var row := Kit.hbox(10)
-	row.custom_minimum_size = Vector2(0, 44)
+	row.custom_minimum_size = Vector2(0, 48)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 
-	pool_chip = Kit.panel(Palette.with_alpha(Palette.ACCENT, 0.14), Palette.ACCENT_600, 10, 6)
-	pool_chip.custom_minimum_size = Vector2(46, 44)
+	# The armies to place: a round rust token you drag onto the map.
+	pool_chip = Kit.panel(Palette.ACCENT, Palette.ACCENT, 999, 4)
+	pool_chip.custom_minimum_size = Vector2(48, 48)
 	pool_chip.mouse_filter = Control.MOUSE_FILTER_STOP
 	pool_chip.gui_input.connect(_on_pool_input)
 	var pc := Kit.vbox(0)
-	pool_count = Kit.label("0", 16, Palette.ACCENT_300, "semibold")
+	pc.alignment = BoxContainer.ALIGNMENT_CENTER
+	pool_count = Kit.label("0", 21, Palette.BG, "serif")
 	pool_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var drag_hint := Kit.label("DRAG", 8, Palette.ACCENT, "regular", 0.8)
-	drag_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pc.add_child(pool_count)
-	pc.add_child(drag_hint)
 	pool_chip.add_child(pc)
 	row.add_child(pool_chip)
 
@@ -379,6 +390,8 @@ func _build_bottom() -> Control:
 	row.add_child(hint)
 
 	primary = Kit.button("To attack", "primary")
+	primary.custom_minimum_size = Vector2(0, 48)
+	primary.add_theme_font_size_override("font_size", 15)
 	primary.pressed.connect(_on_primary)
 	row.add_child(primary)
 
@@ -422,26 +435,29 @@ func _rebuild_chips() -> void:
 	for c in chips.get_children():
 		c.queue_free()
 	for seat in gs.seats.size():
+		# One cell: shape marker, name, and the armies on the board; under it a
+		# thin rule, as between the rows of the design's standings.
 		var chip := PanelContainer.new()
 		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		chip.name = "chip%d" % seat
-		var col := Kit.vbox(3)
-		var top := Kit.hbox(4)
-		var dot := ColorRect.new()
-		dot.custom_minimum_size = Vector2(7, 7)
-		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		dot.color = Palette.seat_color(seat)
-		top.add_child(dot)
-		var nm := Kit.label(gs.seat_name(seat), 9, Palette.TEXT_BRIGHT, "medium")
+		var col := Kit.vbox(0)
+		var row := Kit.hbox(6)
+		row.custom_minimum_size = Vector2(0, 30)
+		var mark := Control.new()
+		mark.custom_minimum_size = Vector2(11, 11)
+		mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var s: int = seat
+		mark.draw.connect(func(): Palette.draw_shape(mark, s, mark.size * 0.5, 5.5))
+		row.add_child(mark)
+		var nm := Kit.label(gs.seat_name(seat), 13, Palette.INK, "regular")
 		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		top.add_child(nm)
-		col.add_child(top)
-		var stat := Kit.label("0 · 0a", 10, Palette.TEXT_MUTED)
-		# Six chips share a phone's width; never let the numbers widen the row.
-		stat.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		stat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.add_child(stat)
+		row.add_child(nm)
+		var stat := Kit.label("0", 13, Palette.INK, "semibold")
+		stat.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(stat)
+		col.add_child(row)
+		col.add_child(Kit.rule())
 		chip.add_child(col)
 		chips.add_child(chip)
 
@@ -456,30 +472,23 @@ func _refresh_chips() -> void:
 		var alive: bool = gs.seats[seat]["alive"]
 		var is_turn: bool = seat == gs.current and gs.winner_seat == -1
 
-		var col := chip.get_child(0)
-		# Card counts are public at the table; what is on them is not.
+		var row := chip.get_child(0).get_child(0)
+		var nm := row.get_child(1) as Label
+		var stat := row.get_child(2) as Label
+		# Territories, then armies; card counts are public at the table, so they
+		# follow when there are any.
 		var cards: int = gs.hands[seat].size()
-		(col.get_child(1) as Label).text = (
-			"%d·%da·%dc" % [held, army, cards] if cards > 0 else "%d · %da" % [held, army]
-		)
-		var nm := col.get_child(0).get_child(1) as Label
-		nm.add_theme_color_override(
-			"font_color", Palette.TEXT_BRIGHT if alive else Palette.TEXT_FAINT
-		)
+		stat.text = "%d · %d" % [held, army] if cards == 0 else "%d·%d·%dc" % [held, army, cards]
+		chip.tooltip_text = "%d territories, %d armies, %d cards" % [held, army, cards]
+		# The seat on the move is set in bold, like the leader in the design.
+		nm.add_theme_font_override("font", Kit.font("bold" if is_turn else "regular"))
+		nm.add_theme_color_override("font_color", Palette.INK if alive else Palette.TEXT_FAINT)
+		stat.add_theme_color_override("font_color", Palette.INK if alive else Palette.TEXT_FAINT)
 
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = (
-			Palette.with_alpha(Palette.seat_color(seat), 0.12) if is_turn else Palette.PANEL
-		)
-		sb.border_color = Palette.seat_color(seat) if is_turn else Palette.BORDER
-		sb.set_border_width_all(1)
-		sb.set_corner_radius_all(8)
-		sb.content_margin_left = 7
-		sb.content_margin_right = 7
-		sb.content_margin_top = 6
-		sb.content_margin_bottom = 7
+		sb.bg_color = Color(0, 0, 0, 0)
 		chip.add_theme_stylebox_override("panel", sb)
-		chip.modulate = Color(1, 1, 1, 1.0 if alive else 0.42)
+		chip.modulate = Color(1, 1, 1, 1.0 if alive else 0.5)
 
 
 func _rebuild_phases() -> void:
@@ -495,8 +504,9 @@ func _rebuild_phases() -> void:
 		b.name = "phase_%s" % spec[0]
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_override("font", Kit.font("medium"))
-		b.add_theme_font_size_override("font_size", 12)
+		b.text = (spec[1] as String).to_upper()
+		b.add_theme_font_override("font", Kit.tracked("bold", 1.5))
+		b.add_theme_font_size_override("font_size", 11)
 		var key: String = spec[0]
 		b.pressed.connect(func(): _on_phase_pressed(key))
 		phase_row.add_child(b)
@@ -508,17 +518,17 @@ func _refresh_phases() -> void:
 		if b == null:
 			continue
 		var on: bool = gs.phase == spec
-		var ink: Color = Palette.ACCENT_300 if on else Palette.TEXT_DIM
+		var ink: Color = Palette.INK if on else Palette.TEXT_DIM
 		b.add_theme_color_override("font_color", ink)
-		b.add_theme_color_override("font_hover_color", Palette.ACCENT_300)
-		b.add_theme_color_override("font_pressed_color", Palette.ACCENT_300)
-		var box := Kit.flat(
-			Palette.with_alpha(Palette.ACCENT, 0.16) if on else Color(0, 0, 0, 0),
-			Palette.ACCENT_600 if on else Color(0, 0, 0, 0),
-			999
-		)
-		box.content_margin_top = 7
-		box.content_margin_bottom = 7
+		b.add_theme_color_override("font_hover_color", Palette.INK)
+		b.add_theme_color_override("font_pressed_color", Palette.INK)
+		# The live section is underlined in heavy ink, like a paper's nav.
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(0, 0, 0, 0)
+		box.border_color = Palette.INK
+		box.border_width_bottom = 3 if on else 0
+		box.content_margin_top = 12
+		box.content_margin_bottom = 9
 		b.add_theme_stylebox_override("normal", box)
 		b.add_theme_stylebox_override("hover", box)
 		b.add_theme_stylebox_override("pressed", box)
@@ -529,10 +539,11 @@ func _refresh() -> void:
 		return
 	var mine: bool = gs.current in human_seats
 	var setup := gs.in_setup()
-	kicker.text = "SETUP" if setup else ("TURN %d" % gs.turn_number).to_upper()
+	kicker.text = ("%s · %s" % [
+		"Setup" if setup else "Turn %d" % gs.turn_number, PHASE_SECTIONS.get(gs.phase, ""),
+	]).to_upper()
 	title.text = PHASE_TITLES.get(gs.phase, "")
 	seat_pill.text = gs.seat_name(gs.current)
-	seat_pill.add_theme_color_override("font_color", gs.seat_color(gs.current))
 	seat_note.text = "your move" if mine else "thinking…"
 	ticker.text = gs.ticker
 
@@ -604,8 +615,6 @@ func _refresh() -> void:
 
 	map.selected = selected
 	map.source = source
-	# The sheet covers the commentary, so get it out of the way.
-	ticker.get_parent().visible = (selected == "" and not show_cards) or gs.winner_seat != -1
 	map.queue_redraw()
 	_refresh_chips()
 	_refresh_phases()
@@ -637,7 +646,7 @@ func _rebuild_sheet() -> void:
 	var human_turn: bool = seat in human_seats
 	var is_target: bool = source != "" and World.are_adjacent(source, selected)
 
-	var card := Kit.panel(Palette.with_alpha(Palette.PANEL, 0.97), Palette.BORDER_MID, 14, 13)
+	var card := Kit.sheet(14)
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 
 	var col := Kit.vbox(10)
@@ -647,12 +656,12 @@ func _rebuild_sheet() -> void:
 	var name_col := Kit.vbox(4)
 	name_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var name_row := Kit.hbox(7)
-	var dot := ColorRect.new()
-	dot.custom_minimum_size = Vector2(8, 8)
+	var dot := Control.new()
+	dot.custom_minimum_size = Vector2(12, 12)
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dot.color = Palette.seat_color(owner_seat)
+	dot.draw.connect(func(): Palette.draw_shape(dot, owner_seat, dot.size * 0.5, 6.0))
 	name_row.add_child(dot)
-	var nm := Kit.label(World.terr_name(selected), 16, Palette.TEXT, "medium")
+	var nm := Kit.label(World.terr_name(selected), 21, Palette.INK, "serif")
 	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	# Ellipsis trimming makes a Label report no minimum width, so without this
 	# the name collapses to nothing inside the row.
@@ -673,7 +682,7 @@ func _rebuild_sheet() -> void:
 	head.add_child(name_col)
 
 	var count_col := Kit.vbox(0)
-	var big := Kit.label(str(int(gs.armies[selected])), 19, Palette.seat_color(owner_seat), "semibold")
+	var big := Kit.label(str(int(gs.armies[selected])), 28, Palette.INK, "display")
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	count_col.add_child(big)
 	var cap := Kit.kicker("armies", Palette.TEXT_DIM)
@@ -682,7 +691,8 @@ func _rebuild_sheet() -> void:
 	head.add_child(count_col)
 
 	var close := Kit.button("✕", "secondary")
-	close.custom_minimum_size = Vector2(26, 26)
+	close.custom_minimum_size = Vector2(36, 36)
+	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	close.pressed.connect(func(): selected = ""; _refresh())
 	head.add_child(close)
 	col.add_child(head)
@@ -758,24 +768,24 @@ func _add_sheet_actions(col: VBoxContainer, mine: bool, is_target: bool) -> void
 		var most := Rules.attack_dice(int(gs.armies[source]))
 		var a_dice := most if attack_dice <= 0 or attack_dice > most else attack_dice
 		var d_dice := Rules.defend_dice(int(gs.armies[selected]))
-		var box := Kit.panel(Palette.with_alpha(Palette.ACCENT, 0.10), Palette.ACCENT_800, 9, 10)
-		var bcol := Kit.vbox(9)
+		var box := Kit.panel(Palette.SURFACE, Palette.BORDER, 4, 12)
+		var bcol := Kit.vbox(10)
 		var odds := Kit.label(
 			"%d %s from %s against %d. %s" % [
 				a_dice, "die" if a_dice == 1 else "dice", World.terr_name(source), d_dice,
 				"The maths likes you." if int(gs.armies[source]) - 1 > int(gs.armies[selected])
 				else "The maths is being polite about it.",
-			], 11, Palette.TEXT_BRIGHT
+			], 14, Palette.TEXT_MUTED, "italic"
 		)
 		odds.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		bcol.add_child(odds)
 		# More dice, better odds - but more to lose, and more must move in.
 		if most > 1:
 			var drow := Kit.hbox(6)
-			drow.add_child(Kit.label("Dice", 11, Palette.TEXT_DIM))
+			drow.add_child(Kit.kicker("Dice", Palette.TEXT_MUTED))
+			drow.add_child(Kit.spacer(0.0, 4.0))
 			for n in range(1, most + 1):
-				var b := Kit.button(str(n), "primary" if n == a_dice else "secondary")
-				b.custom_minimum_size = Vector2(36, 30)
+				var b := _choice(str(n), n == a_dice)
 				var pick := n
 				b.pressed.connect(func(): attack_dice = pick; _refresh())
 				drow.add_child(b)
@@ -823,26 +833,46 @@ func _add_sheet_actions(col: VBoxContainer, mine: bool, is_target: bool) -> void
 
 
 func _note(text: String) -> Label:
-	var n := Kit.label(text, 11, Palette.TEXT_DIM)
+	var n := Kit.label(text, 13, Palette.TEXT_DIM)
 	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return n
+
+
+## A round 44px choice from a set, the chosen one filled in ink - the design's
+## dice picker.
+func _choice(text: String, on: bool) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(44, 44)
+	b.add_theme_font_override("font", Kit.font("bold" if on else "semibold"))
+	b.add_theme_font_size_override("font_size", 15)
+	var ink := Palette.BG if on else Palette.INK
+	for key in ["font_color", "font_hover_color", "font_pressed_color"]:
+		b.add_theme_color_override(key, ink)
+	var box := Kit.flat(Palette.INK if on else Color(0, 0, 0, 0), Palette.INK, 999)
+	box.content_margin_left = 0
+	box.content_margin_right = 0
+	for key in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(key, box)
+	return b
 
 
 ## The hand: every card, and a button to cash in the best set it holds.
 func _build_cards_sheet() -> void:
 	var seat := _hand_viewer()
 	var hand: Array = gs.hands[seat]
-	var card := Kit.panel(Palette.with_alpha(Palette.PANEL, 0.97), Palette.BORDER_MID, 14, 13)
+	var card := Kit.sheet(14)
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	var col := Kit.vbox(9)
 
 	var head := Kit.hbox(8)
-	var ttl := Kit.label("Risk cards", 16, Palette.TEXT, "medium")
+	var ttl := Kit.label("Your Risk cards", 21, Palette.INK, "serif")
 	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(ttl)
-	head.add_child(Kit.label("next set +%d" % gs.next_trade_value(), 11, Palette.ACCENT_300))
+	head.add_child(Kit.label("next set +%d" % gs.next_trade_value(), 13, Palette.ACCENT_300, "italic_bold"))
 	var close := Kit.button("✕", "secondary")
-	close.custom_minimum_size = Vector2(26, 26)
+	close.custom_minimum_size = Vector2(36, 36)
 	close.pressed.connect(func(): show_cards = false; _refresh())
 	head.add_child(close)
 	col.add_child(head)
@@ -855,7 +885,7 @@ func _build_cards_sheet() -> void:
 		grid.add_theme_constant_override("h_separation", 6)
 		grid.add_theme_constant_override("v_separation", 6)
 		for c in hand:
-			var chip := Kit.panel(Palette.DEEP, Palette.BORDER, 8, 7)
+			var chip := Kit.panel(Palette.SURFACE, Palette.BORDER, 4, 8)
 			chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var ccol := Kit.vbox(1)
 			var design := int(c["design"])
@@ -865,7 +895,7 @@ func _build_cards_sheet() -> void:
 			if design != Rules.WILD and gs.owner.get(c["terr"], -1) == seat:
 				ink = Palette.seat_color(seat)
 				where += " ✓"
-			var l := Kit.label(where, 12, ink)
+			var l := Kit.label(where, 14, ink, "serif")
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			ccol.add_child(l)
 			chip.add_child(ccol)
@@ -1034,12 +1064,12 @@ func _draw() -> void:
 	if not dragging:
 		return
 	var p := drag_pos - global_position
-	draw_circle(p, 20.0, Palette.with_alpha(Palette.ACCENT, 0.9))
-	draw_arc(p, 20.0, 0.0, TAU, 28, Palette.ACCENT_300, 1.0, true)
-	var f := Kit.font("semibold")
-	var m := f.get_string_size("1", HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-	draw_string(f, p + Vector2(-m.x * 0.5, m.y * 0.34), "1",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Palette.DEEP)
+	draw_circle(p, 21.0, Palette.ACCENT)
+	draw_arc(p, 21.0, 0.0, TAU, 32, Palette.INK, 1.5, true)
+	var f := Kit.font("serif")
+	var m := f.get_string_size("1", HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
+	draw_string(f, p + Vector2(-m.x * 0.5, 7.0), "1",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Palette.BG)
 
 
 # --- combat ------------------------------------------------------------------
@@ -1065,14 +1095,13 @@ func _run_combat(info: Dictionary) -> void:
 
 	var shuffle := GameRng.new()
 	for i in DICE_FRAMES:
-		_fill_dice(atk_row, shuffle.dice((info["atk"] as Array).size()), true)
-		_fill_dice(def_row, shuffle.dice((info["def"] as Array).size()), false)
+		_fill_dice(atk_row, shuffle.dice((info["atk"] as Array).size()), info["attacker"])
+		_fill_dice(def_row, shuffle.dice((info["def"] as Array).size()), info["defender"])
 		await get_tree().create_timer(DICE_TICK).timeout
 		if not is_instance_valid(card):
 			return
 
-	_fill_dice(atk_row, info["atk"], true)
-	_fill_dice(def_row, info["def"], false)
+	_settle_dice(built, info)
 	result.text = info["text"]
 	cta.disabled = false
 	(built["title"] as Label).text = "Territory taken" if info["captured"] else "They held"
@@ -1096,19 +1125,19 @@ func _offer_move_in(built: Dictionary) -> void:
 		count.text = str(int(move["n"]))
 		cta.text = "Move %d into %s" % [int(move["n"]), World.terr_name(p["to"])]
 	var less := Kit.button("−", "secondary")
-	less.custom_minimum_size = Vector2(40, 34)
+	less.custom_minimum_size = Vector2(44, 44)
 	less.pressed.connect(func():
 		move["n"] = maxi(int(p["min"]), int(move["n"]) - 1)
 		show.call()
 	)
 	var more := Kit.button("+", "secondary")
-	more.custom_minimum_size = Vector2(40, 34)
+	more.custom_minimum_size = Vector2(44, 44)
 	more.pressed.connect(func():
 		move["n"] = mini(int(p["max"]), int(move["n"]) + 1)
 		show.call()
 	)
-	row.add_child(Kit.label("Armies moving in (%d–%d)" % [int(p["min"]), int(p["max"])],
-		11, Palette.TEXT_MUTED))
+	row.add_child(Kit.label("Moving in (%d–%d)" % [int(p["min"]), int(p["max"])],
+		14, Palette.TEXT_MUTED, "italic"))
 	row.add_child(less)
 	row.add_child(count)
 	row.add_child(more)
@@ -1118,42 +1147,43 @@ func _offer_move_in(built: Dictionary) -> void:
 
 func _build_combat_panel(info: Dictionary) -> Dictionary:
 	var shade := ColorRect.new()
-	shade.color = Palette.with_alpha(Color("#0e0f18"), 0.82)
+	shade.color = Palette.with_alpha(Palette.INK, 0.55)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.add_child(shade)
 
-	var card := Kit.panel(Palette.PANEL, Palette.BORDER_HI, 14, 16)
+	var card := Kit.sheet(20)
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	card.offset_left = -170
-	card.offset_right = 170
+	card.offset_left = -180
+	card.offset_right = 180
 	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	card.grow_vertical = Control.GROW_DIRECTION_BOTH
 	shade.add_child(card)
 
-	var col := Kit.vbox(5)
+	var col := Kit.vbox(6)
 	var kick := Kit.kicker(
-		"%s → %s" % [World.terr_name(info["from"]), World.terr_name(info["to"])]
+		"%s → %s" % [World.terr_name(info["from"]), World.terr_name(info["to"])],
+		Palette.ACCENT_300
 	)
 	kick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(kick)
-	var ttl := Kit.label("Dice in the air", 17, Palette.TEXT, "medium")
+	var ttl := Kit.label("Dice in the air", 28, Palette.INK, "display")
 	ttl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(ttl)
 
-	col.add_child(Kit.spacer(11.0))
-	var dice_row := Kit.hbox(12)
+	col.add_child(Kit.spacer(8.0))
+	var dice_row := Kit.hbox(8)
 	dice_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var atk_row := Kit.hbox(6)
-	var vs := Kit.label("VS", 11, Palette.TEXT_FAINT, "regular", 1.2)
+	var vs := Kit.label("against", 15, Palette.TEXT_MUTED, "italic")
 	var def_row := Kit.hbox(6)
 	dice_row.add_child(atk_row)
 	dice_row.add_child(vs)
 	dice_row.add_child(def_row)
 	col.add_child(dice_row)
 
-	col.add_child(Kit.spacer(10.0))
-	var result := Kit.label("Rolling…", 12, Palette.TEXT_BRIGHT)
+	col.add_child(Kit.spacer(8.0))
+	var result := Kit.label("Rolling…", 15, Palette.TEXT_MUTED, "italic")
 	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result.custom_minimum_size = Vector2(0, 40)
@@ -1164,12 +1194,13 @@ func _build_combat_panel(info: Dictionary) -> Dictionary:
 	var move_row := Kit.hbox(8)
 	move_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	move_row.visible = false
-	var move_count := Kit.label("0", 18, Palette.ACCENT_300, "semibold")
+	var move_count := Kit.label("0", 24, Palette.INK, "display")
 	move_count.custom_minimum_size = Vector2(30, 0)
 	move_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(move_row)
 
 	var cta := Kit.button("Rolling…", "primary")
+	cta.custom_minimum_size = Vector2(0, 48)
 	cta.disabled = true
 	cta.pressed.connect(func():
 		if not gs.pending_occupy.is_empty():
@@ -1189,22 +1220,39 @@ func _build_combat_panel(info: Dictionary) -> Dictionary:
 		"cta": cta, "title": ttl, "move": move, "move_row": move_row, "move_count": move_count}
 
 
-func _fill_dice(row: HBoxContainer, values: Array, attacking: bool) -> void:
+## Dice as the design draws them: a disc in the roller's colour. `won` marks
+## which dice carried their comparison; the rest are drawn as outlines, as the
+## design does for a die that did not count. Empty while the dice tumble.
+func _fill_dice(row: HBoxContainer, values: Array, seat: int, won: Array = []) -> void:
 	for c in row.get_children():
 		c.queue_free()
-	for v in values:
-		var box := Kit.panel(
-			Palette.with_alpha(Palette.ACCENT if attacking else Palette.TEXT_BRIGHT, 0.14),
-			Palette.ACCENT_600 if attacking else Palette.BORDER_HI, 9, 0
-		)
-		box.custom_minimum_size = Vector2(40, 40)
-		var l := Kit.label(
-			str(v), 18, Palette.ACCENT_300 if attacking else Palette.TEXT_BRIGHT, "semibold"
-		)
+	var col := Palette.seat_color(seat)
+	for i in values.size():
+		var solid: bool = won.is_empty() or bool(won[i])
+		var box := Kit.panel(col if solid else Color(0, 0, 0, 0), col, 999, 0)
+		box.custom_minimum_size = Vector2(42, 42)
+		var ink: Color = Palette.on_seat(seat) if solid else col.darkened(0.2)
+		var l := Kit.label(str(values[i]), 20, ink, "serif")
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		box.add_child(l)
 		row.add_child(box)
+
+
+## Final faces. Each pair is compared highest first; a die that loses its
+## pair, or an attacking die with no defender die to meet, is hollow.
+func _settle_dice(built: Dictionary, info: Dictionary) -> void:
+	var atk: Array = info["atk"]
+	var def: Array = info["def"]
+	var pairs := mini(atk.size(), def.size())
+	var atk_won: Array = []
+	var def_won: Array = []
+	for i in atk.size():
+		atk_won.append(i < pairs and int(atk[i]) > int(def[i]))
+	for i in def.size():
+		def_won.append(i < pairs and int(def[i]) >= int(atk[i]))
+	_fill_dice(built["atk"], atk, info["attacker"], atk_won)
+	_fill_dice(built["def"], def, info["defender"], def_won)
 
 
 # --- bots --------------------------------------------------------------------
@@ -1264,33 +1312,36 @@ func _run_bot_turn(setup_only: bool = false) -> void:
 
 func _show_victory(seat: int) -> void:
 	var shade := ColorRect.new()
-	shade.color = Palette.with_alpha(Color("#0e0f18"), 0.88)
+	shade.color = Palette.with_alpha(Palette.INK, 0.6)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.add_child(shade)
 
-	var card := Kit.panel(Palette.PANEL, Palette.BORDER_HI, 14, 18)
+	var card := Kit.sheet(22)
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	card.offset_left = -150
-	card.offset_right = 150
+	card.offset_left = -170
+	card.offset_right = 170
 	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	card.grow_vertical = Control.GROW_DIRECTION_BOTH
 	shade.add_child(card)
 
+	# The front page: kicker, a banner headline, and the deck.
 	var col := Kit.vbox(8)
-	var k := Kit.kicker("the board is settled")
+	var k := Kit.kicker("Final edition · the board is settled", Palette.ACCENT_300)
 	k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(k)
-	var who := Kit.label("%s takes it" % gs.seat_name(seat), 22, gs.seat_color(seat), "medium")
+	var who := Kit.label("%s takes the world" % gs.seat_name(seat), 30, Palette.INK, "display")
 	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	who.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(who)
 	var sub := Kit.label(
-		"All 42 territories, after %d turns." % gs.turn_number, 12, Palette.TEXT_MUTED
+		"All 42 territories, after %d turns." % gs.turn_number, 15, Palette.TEXT_MUTED, "italic"
 	)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(sub)
 	col.add_child(Kit.spacer(6.0))
 	var again := Kit.button("Play again", "primary")
+	again.custom_minimum_size = Vector2(0, 48)
 	again.pressed.connect(func():
 		shade.queue_free()
 		busy = false

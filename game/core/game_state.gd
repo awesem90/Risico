@@ -400,6 +400,7 @@ func attack(from_id: String, to_id: String, dice: int = 0) -> Dictionary:
 
 	var info := {
 		"from": from_id, "to": to_id,
+		"attacker": current, "defender": defender_seat,
 		"atk": atk, "def": def,
 		"attacker_loss": int(loss["attacker"]),
 		"defender_loss": int(loss["defender"]),

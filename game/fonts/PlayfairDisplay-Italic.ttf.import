@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://ieky8pr2605a"
-path="res://.godot/imported/Inter-SemiBold.ttf-769ee8cf572fe0f44baad1112e40ef8c.fontdata"
+uid="uid://bfn3hh78xduaf"
+path="res://.godot/imported/PlayfairDisplay-Italic.ttf-320efffc75b67797ca7b505dc3e80faa.fontdata"
 
 [deps]
 
-source_file="res://fonts/Inter-SemiBold.ttf"
-dest_files=["res://.godot/imported/Inter-SemiBold.ttf-769ee8cf572fe0f44baad1112e40ef8c.fontdata"]
+source_file="res://fonts/PlayfairDisplay-Italic.ttf"
+dest_files=["res://.godot/imported/PlayfairDisplay-Italic.ttf-320efffc75b67797ca7b505dc3e80faa.fontdata"]
 
 [params]
 

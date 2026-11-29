@@ -5,7 +5,7 @@ config_version=5
 [application]
 
 config/name="Risico"
-config/description="A Risk-alike for phones. Nocturne styling."
+config/description="A Risk-alike for phones, set like a weekend magazine."
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.2", "GL Compatibility")
 config/icon="res://icon.png"
