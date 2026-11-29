@@ -14,8 +14,6 @@ Grab `Risico-0.3.apk` from the [Releases](../../releases/latest) page and instal
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 
-The repo is private, so you need to be signed in to GitHub to download it.
-
 ## Build
 
 Requirements: Godot 4.2.2 (in `tools\godot`, not committed), JDK 17 and the Android SDK.
