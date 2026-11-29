@@ -38,7 +38,6 @@ var ticker: String = ""
 var winner_seat: int = -1
 var took_territory: bool = false  ## captured anything this turn - earns a card
 var card_drawn: bool = false      ## the one card a turn has been taken
-var bonus_used: bool = false      ## the +2 for a pictured territory, once a turn
 var has_fortified: bool = false   ## fortify is one move per turn
 var forced_trade: bool = false    ## won cards off a knocked-out seat: trade down
 ## A capture waiting for the attacker to say how many more armies walk in:
@@ -190,7 +189,6 @@ func begin_turn() -> void:
 	pool = Rules.reinforcements(owner, current)
 	took_territory = false
 	card_drawn = false
-	bonus_used = false
 	has_fortified = false
 	forced_trade = false
 	pending_occupy = {}
@@ -220,9 +218,10 @@ func can_trade() -> bool:
 	return phase == PHASE_DEPLOY
 
 
-## What the next set is worth.
+## What the best set in hand is worth, 0 when there is none.
 func next_trade_value() -> int:
-	return Rules.trade_value(sets_traded)
+	var h := hand()
+	return Rules.picks_value(h, Rules.best_set(h)) if not Rules.sets_in(h).is_empty() else 0
 
 
 func set_phase(p: String) -> void:
@@ -278,7 +277,7 @@ func _draw_card() -> void:
 	if deck.is_empty():
 		return
 	hands[current].append(deck.pop_back())
-	ticker = "%s takes a Risk card." % seats[current]["name"]
+	ticker = "%s earns a card." % seats[current]["name"]
 
 
 # --- moves -------------------------------------------------------------------
@@ -290,7 +289,7 @@ func trade(picks: Array = []) -> bool:
 		return false
 	var h: Array = hands[current]
 	if picks.is_empty():
-		picks = Rules.best_set(h, owner, current)
+		picks = Rules.best_set(h)
 	if picks.size() != 3:
 		return false
 	var cards: Array = []
@@ -301,7 +300,7 @@ func trade(picks: Array = []) -> bool:
 	if not Rules.is_set(cards):
 		return false
 
-	var value := Rules.trade_value(sets_traded)
+	var value := Rules.set_value(cards)
 	sets_traded += 1
 	pool += value
 	var sorted: Array = picks.duplicate()
@@ -311,19 +310,6 @@ func trade(picks: Array = []) -> bool:
 		h.remove_at(int(i))
 	discard.append_array(cards)
 	ticker = "%s trades in a set for %d armies." % [seats[current]["name"], value]
-
-	# Two extra armies straight onto one pictured territory you hold.
-	if not bonus_used:
-		for c in cards:
-			var id: String = c["terr"]
-			if id != "" and owner.get(id, -1) == current:
-				armies[id] += Rules.CARD_TERRITORY_BONUS
-				bonus_used = true
-				ticker = "%s trades in a set for %d armies, +%d on %s." % [
-					seats[current]["name"], value, Rules.CARD_TERRITORY_BONUS,
-					World.terr_name(id),
-				]
-				break
 
 	if forced_trade and hand().size() <= Rules.ELIMINATION_TRADE_TO:
 		forced_trade = false

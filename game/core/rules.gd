@@ -12,20 +12,19 @@ const STARTING_ARMIES := {2: 40, 3: 35, 4: 30, 5: 25, 6: 20}
 const MAX_ATTACK_DICE := 3
 const MAX_DEFEND_DICE := 2
 
-## Card designs. The 42 territory cards are split evenly over the first three;
-## the deck adds two wild cards that carry all three pictures and no territory.
-const INFANTRY := 0
-const CAVALRY := 1
-const ARTILLERY := 2
-const WILD := 3
-const DESIGN_NAMES := ["Infantry", "Cavalry", "Artillery", "Wild"]
-const WILD_CARDS := 2
+## Card shapes. A card is just a shape: no territory, no wild cards. The deck
+## holds fourteen of each.
+const CIRCLE := 0
+const DIAMOND := 1
+const STAR := 2
+const SHAPE_NAMES := ["Circle", "Diamond", "Star"]
+const CARDS_PER_SHAPE := 14
+const DECK_SIZE := 42
 
-## Armies for the first six sets traded in by anyone; after that, +5 a set.
-const TRADE_VALUES := [4, 6, 8, 10, 12, 15]
-
-## Owning a territory pictured on a traded card pays this, at most once a turn.
-const CARD_TERRITORY_BONUS := 2
+## What a set of three pays, always the same no matter how many sets have
+## gone before: three circles 4, three diamonds 6, one of each 8, three stars 10.
+const SET_THREE := [4, 6, 10]   ## by shape
+const SET_MIXED := 8
 
 ## Holding this many cards at the start of your turn forces a trade.
 const MUST_TRADE_AT := 5
@@ -108,46 +107,38 @@ static func occupy_max(armies_from: int) -> int:
 
 # --- cards -------------------------------------------------------------------
 
-## The full draw pile: one card per territory, then the wild cards. Designs
-## rotate through the territory list so each one appears fourteen times.
+## The full draw pile: fourteen circles, fourteen diamonds, fourteen stars.
 static func full_deck() -> Array:
 	var deck: Array = []
-	var ids := World.ids()
-	for i in ids.size():
-		deck.append({"terr": ids[i], "design": i % 3})
-	for i in WILD_CARDS:
-		deck.append({"terr": "", "design": WILD})
+	for shape in 3:
+		for i in CARDS_PER_SHAPE:
+			deck.append({"shape": shape})
 	return deck
 
 
 static func card_label(card: Dictionary) -> String:
-	if int(card["design"]) == WILD:
-		return "Wild"
-	return "%s · %s" % [World.terr_name(card["terr"]), DESIGN_NAMES[int(card["design"])]]
+	return SHAPE_NAMES[int(card["shape"])]
 
 
-## Three cards of one design, one of each design, or any two plus a wild.
+## Three of one shape, or one of each.
 static func is_set(cards: Array) -> bool:
 	if cards.size() != 3:
 		return false
-	var wilds := 0
-	var designs := {}
+	var shapes := {}
 	for c in cards:
-		var d := int(c["design"])
-		if d == WILD:
-			wilds += 1
-		else:
-			designs[d] = true
-	if wilds > 0:
-		return true
-	return designs.size() == 1 or designs.size() == 3
+		shapes[int(c["shape"])] = true
+	return shapes.size() == 1 or shapes.size() == 3
 
 
-## Armies paid for the next set, given how many sets anyone has traded so far.
-static func trade_value(sets_traded: int) -> int:
-	if sets_traded < TRADE_VALUES.size():
-		return TRADE_VALUES[sets_traded]
-	return TRADE_VALUES[-1] + 5 * (sets_traded - TRADE_VALUES.size() + 1)
+## Armies a set pays: 4 for circles, 6 for diamonds, 8 for one of each, 10 for
+## stars. Zero when the cards are not a set.
+static func set_value(cards: Array) -> int:
+	if not is_set(cards):
+		return 0
+	var a := int(cards[0]["shape"])
+	if a == int(cards[1]["shape"]):
+		return SET_THREE[a]
+	return SET_MIXED
 
 
 ## Every set the hand can make, as index triples into the hand.
@@ -161,24 +152,21 @@ static func sets_in(hand: Array) -> Array:
 	return out
 
 
-## The set a sensible player would hand in: keep wild cards back when another
-## set will do, and favour one that pictures a territory you hold for the +2.
-static func best_set(hand: Array, owner: Dictionary, seat: int) -> Array:
+static func picks_value(hand: Array, picks: Array) -> int:
+	var cards: Array = []
+	for i in picks:
+		cards.append(hand[int(i)])
+	return set_value(cards)
+
+
+## The set worth the most armies; empty when the hand holds none.
+static func best_set(hand: Array) -> Array:
 	var best: Array = []
-	var best_score := -INF
+	var best_value := 0
 	for s in sets_in(hand):
-		var score := 0.0
-		var pictured := false
-		for i in s:
-			var c: Dictionary = hand[i]
-			if int(c["design"]) == WILD:
-				score -= 3.0
-			elif owner.get(c["terr"], -1) == seat:
-				pictured = true
-		if pictured:
-			score += 2.0
-		if score > best_score:
-			best_score = score
+		var v := picks_value(hand, s)
+		if v > best_value:
+			best_value = v
 			best = s
 	return best
 

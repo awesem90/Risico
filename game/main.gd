@@ -3,9 +3,9 @@
 ## screen. Everything else happens by tapping territories.
 extends Control
 
-const BOT_STEP := 0.22       ## seconds between one bot action and the next
-const TURN_PAUSE := 0.5      ## beat at the start of a bot turn, so it reads
 const AMOUNTS := [1, 3, 10, 0]   ## armies per tap when placing; 0 means all
+const HAND_WIDTH := 170.0        ## room for your cards, bottom right
+const CARD_SIZE := Vector2(28, 40)
 
 var gs: GameState
 var bots: Dictionary = {}
@@ -18,6 +18,7 @@ var fortify_to := ""         ## fortify target waiting for an amount
 var amount := 1              ## armies per tap when placing; 0 means all
 var busy := false            ## bots are moving, or the game is over
 var last_roll := ""          ## what the last battle came to, for the bar
+var game_id := 0             ## bumped per game, so an old bot loop knows to stop
 
 # --- nodes -------------------------------------------------------------------
 var map: MapView
@@ -25,18 +26,36 @@ var status: Label
 var detail: Label
 var chips: HBoxContainer
 var legend: HBoxContainer
+var hand_view: Control
 var overlay: Control
+var menu: Menu
 
 
 func _ready() -> void:
 	anchor_right = 1.0
 	anchor_bottom = 1.0
+	Settings.ensure_loaded()
 	_build()
 	var shot := _arg("--shot")
 	if shot != "":
 		_screenshot_mode(shot, _arg("--state", "board"))
 	else:
-		new_game(player_count, human_seats)
+		_open_menu()
+
+
+func _open_menu() -> void:
+	get_tree().paused = true
+	menu.open(gs != null and gs.winner_seat == -1)
+
+
+func _from_menu_new_game() -> void:
+	get_tree().paused = false
+	new_game(Settings.opponents + 1, [0])
+
+
+func _from_menu_resume() -> void:
+	get_tree().paused = false
+	_refresh()
 
 
 ## Read a flag from the command line, accepting it either before or after the
@@ -57,15 +76,23 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 		await get_tree().create_timer(10.0).timeout
 		await _write_shot(path)
 		return
+	if state_name in ["menu", "settings", "join"]:
+		if state_name == "menu":
+			new_game(6, [0], 20260826, false)
+		_open_menu()
+		if state_name == "settings":
+			menu.show_settings()
+		elif state_name == "join":
+			menu.show_join()
+		await _write_shot(path)
+		return
 
-	busy = true
-	new_game(6, [0], 20260826)
+	new_game(6, [0], 20260826, false)
 	# The opening roll picks who starts; these shots want the human on move.
 	if gs.current != 0:
 		gs.first_seat = 0
 		gs.current = 0
 		gs.begin_turn()
-	busy = false
 	match state_name:
 		"attack", "capture":
 			gs.deploy(Rules.territories_of(gs.owner, 0)[0], gs.pool)
@@ -89,7 +116,7 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 						_strike(target)
 				break
 		"cards":
-			gs.hands[0] = [gs.deck[0], gs.deck[1], {"terr": "", "design": Rules.WILD}]
+			gs.hands[0] = [{"shape": Rules.STAR}, {"shape": Rules.CIRCLE}, {"shape": Rules.STAR}, {"shape": Rules.STAR}]
 	busy = true
 	_refresh()
 	await _write_shot(path)
@@ -103,7 +130,7 @@ func _write_shot(path: String) -> void:
 	var err := img.save_png(path)
 	if err != OK:
 		push_error("could not write %s (%d)" % [path, err])
-	print("wrote %s (turn %d, %s to move)" % [path, gs.turn_number, gs.seat_name(gs.current)])
+	print("wrote %s" % path)
 	get_tree().quit(0 if err == OK else 1)
 
 
@@ -124,9 +151,18 @@ func _build() -> void:
 	sb.content_margin_bottom = 10
 	bar.add_theme_stylebox_override("panel", sb)
 	var col := Kit.vbox(4)
+	var top := Kit.hbox(8)
 	status = Kit.label("", 17, Palette.BAR_TEXT, "medium")
 	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	col.add_child(status)
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(status)
+	var menu_button := Kit.chip("Menu")
+	menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	menu_button.custom_minimum_size = Vector2(72, 32)
+	menu_button.add_theme_font_size_override("font_size", 14)
+	menu_button.pressed.connect(_open_menu)
+	top.add_child(menu_button)
+	col.add_child(top)
 	detail = Kit.label("", 13, Palette.BAR_MUTED)
 	detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(detail)
@@ -153,10 +189,27 @@ func _build() -> void:
 	legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map.add_child(legend)
 
+	# Your cards, bottom right, the set a trade would hand in marked in blue.
+	hand_view = Control.new()
+	hand_view.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	hand_view.offset_left = -HAND_WIDTH - 10
+	hand_view.offset_right = -10
+	hand_view.offset_top = -52
+	hand_view.offset_bottom = -10
+	hand_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hand_view.draw.connect(_draw_hand)
+	map.add_child(hand_view)
+
 	overlay = Control.new()
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(overlay)
+
+	menu = Menu.new()
+	menu.start_game.connect(_from_menu_new_game)
+	menu.resume_game.connect(_from_menu_resume)
+	menu.hide()
+	add_child(menu)
 
 
 func _gap(h: float) -> Control:
@@ -168,7 +221,9 @@ func _gap(h: float) -> Control:
 # --- game lifecycle ----------------------------------------------------------
 
 ## Every game starts with the board dealt and the armies placed automatically.
-func new_game(count: int, humans: Array, seed_value: int = 0) -> void:
+func new_game(count: int, humans: Array, seed_value: int = 0, run_bots: bool = true) -> void:
+	game_id += 1
+	busy = not run_bots
 	player_count = count
 	human_seats = humans
 	gs = GameState.new(seed_value)
@@ -226,6 +281,7 @@ func _refresh() -> void:
 	map.targets = _targets()
 	map.queue_redraw()
 	_refresh_legend()
+	hand_view.queue_redraw()
 	_fill_bar()
 
 
@@ -354,17 +410,20 @@ func _amount_chips() -> void:
 func _cards_chip() -> void:
 	var held := gs.hand().size()
 	if gs.can_trade():
-		_chip("Trade %d" % gs.next_trade_value(), gs.must_trade(), func(): _trade())
+		var b := _chip("Trade +%d" % gs.next_trade_value(), gs.must_trade(), func(): _trade())
+		b.size_flags_stretch_ratio = 1.7
 	else:
-		_chip("%d %s" % [held, "card" if held == 1 else "cards"], false, Callable(), false)
+		var b := _chip("%d %s" % [held, "card" if held == 1 else "cards"], false, Callable(), false)
+		b.size_flags_stretch_ratio = 1.4
 
 
-func _chip(text: String, on: bool, action: Callable, enabled: bool = true) -> void:
+func _chip(text: String, on: bool, action: Callable, enabled: bool = true) -> Button:
 	var b := Kit.chip(text, on)
 	b.disabled = not enabled or not action.is_valid()
 	if action.is_valid():
 		b.pressed.connect(action)
 	chips.add_child(b)
+	return b
 
 
 func _who(seat: int) -> String:
@@ -416,10 +475,30 @@ func _draw_legend_cell(cell: Control, seat: int) -> void:
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Palette.TEXT)
 
 
+## Your cards as small white cards, right-aligned and overlapping when there
+## are many. The best set in hand is marked in blue.
+func _draw_hand() -> void:
+	if gs == null or human_seats.is_empty():
+		return
+	var hand: Array = gs.hands[human_seats[0]]
+	if hand.is_empty():
+		return
+	var marked: Array = Rules.best_set(hand)
+	var n := hand.size()
+	var step := CARD_SIZE.x + 4.0
+	if n > 1:
+		step = minf(step, (HAND_WIDTH - CARD_SIZE.x) / (n - 1))
+	var x := HAND_WIDTH - CARD_SIZE.x - step * (n - 1)
+	for i in n:
+		var lift := 0.0 if i in marked else 2.0
+		CardArt.draw_card(hand_view, Rect2(Vector2(x + step * i, lift), CARD_SIZE),
+			int(hand[i]["shape"]), i in marked)
+
+
 # --- player actions ----------------------------------------------------------
 
 func _on_territory_tapped(id: String) -> void:
-	if busy or not _human_turn():
+	if gs == null or busy or not _human_turn():
 		return
 	var mine: bool = gs.owner[id] == gs.current
 	match gs.phase:
@@ -449,7 +528,7 @@ func _on_territory_tapped(id: String) -> void:
 
 
 func _on_background_tapped() -> void:
-	if busy:
+	if busy or gs == null:
 		return
 	if gs.pending_occupy.is_empty():
 		source = ""
@@ -591,9 +670,12 @@ func _maybe_run_bot() -> void:
 ## thousands of actions, and recursing would nest a coroutine for every one.
 func _run_bot_turn() -> void:
 	busy = true
+	var my_game := game_id
 	while gs.is_bot_turn() and gs.winner_seat == -1:
 		_refresh()
-		await get_tree().create_timer(TURN_PAUSE).timeout
+		await get_tree().create_timer(Settings.turn_pause(), false).timeout
+		if my_game != game_id:
+			return
 		if not is_inside_tree():
 			return
 		var seat: int = gs.current
@@ -618,7 +700,9 @@ func _run_bot_turn() -> void:
 			_refresh()
 			if not is_inside_tree():
 				return
-			await get_tree().create_timer(BOT_STEP).timeout
+			await get_tree().create_timer(Settings.bot_step(), false).timeout
+			if my_game != game_id:
+				return
 	if gs.winner_seat == -1:
 		busy = false
 	_refresh()
@@ -660,4 +744,7 @@ func _show_victory(seat: int) -> void:
 	var again := Kit.chip("Play again", true)
 	again.pressed.connect(func(): _new_game_again())
 	col.add_child(again)
+	var back := Kit.chip("Menu")
+	back.pressed.connect(_open_menu)
+	col.add_child(back)
 	card.add_child(col)

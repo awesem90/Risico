@@ -6,13 +6,16 @@ of 42 territories.
 * Simple to play, Landrule-style: the board is dealt and armies placed automatically, then you tap
   your territories to place armies, attack and fortify
 * Classic World Domination rules from the Parker Brothers rulebook: reinforcements, continent
-  bonuses, dice combat, Risk cards traded in sets
+  bonuses and dice combat
+* Cards: take a territory and you earn a circle, diamond or star when your turn ends. Sets pay
+  a fixed amount: three circles 4, three diamonds 6, one of each 8, three stars 10
+* A start menu with New Game, Join Game (online play is coming) and Settings (opponents, bot speed)
 * Real territory shapes filling the whole screen; pan sideways and pinch to zoom
 * 2-6 seats, heuristic bots, win detection
 
 ## Download
 
-Grab `Risico-0.5.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.6.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 

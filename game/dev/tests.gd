@@ -267,29 +267,26 @@ func test_claiming() -> void:
 func test_cards() -> void:
 	print("\ncards")
 	var deck := Rules.full_deck()
-	check("44 cards: 42 territories and 2 wild", deck.size() == 44)
-	var per := [0, 0, 0, 0]
+	check("42 cards", deck.size() == 42)
+	var per := [0, 0, 0]
 	for c in deck:
-		per[int(c["design"])] += 1
-	check("14 of each design", per[0] == 14 and per[1] == 14 and per[2] == 14, str(per))
+		per[int(c["shape"])] += 1
+	check("14 of each shape", per == [14, 14, 14], str(per))
 
-	var inf := {"terr": "alaska", "design": Rules.INFANTRY}
-	var cav := {"terr": "peru", "design": Rules.CAVALRY}
-	var art := {"terr": "china", "design": Rules.ARTILLERY}
-	var wild := {"terr": "", "design": Rules.WILD}
-	check("three alike is a set", Rules.is_set([inf, inf, inf]))
-	check("one of each is a set", Rules.is_set([inf, cav, art]))
-	check("two plus a wild is a set", Rules.is_set([inf, cav, wild]))
-	check("two alike and one other is not", not Rules.is_set([inf, inf, cav]))
+	var circle := {"shape": Rules.CIRCLE}
+	var diamond := {"shape": Rules.DIAMOND}
+	var star := {"shape": Rules.STAR}
+	check("three alike is a set", Rules.is_set([star, star, star]))
+	check("one of each is a set", Rules.is_set([circle, diamond, star]))
+	check("two alike and one other is not", not Rules.is_set([circle, circle, star]))
+	check("three circles pay 4", Rules.set_value([circle, circle, circle]) == 4)
+	check("three diamonds pay 6", Rules.set_value([diamond, diamond, diamond]) == 6)
+	check("one of each pays 8", Rules.set_value([star, circle, diamond]) == 8)
+	check("three stars pay 10", Rules.set_value([star, star, star]) == 10)
+	check("no set pays nothing", Rules.set_value([star, star, circle]) == 0)
 
-	var values: Array = []
-	for i in 9:
-		values.append(Rules.trade_value(i))
-	check("sets pay 4 6 8 10 12 15 20 25 30", values == [4, 6, 8, 10, 12, 15, 20, 25, 30],
-		str(values))
-
-	# Every five-card hand without wilds holds a set, which is what makes the
-	# forced trade at five always possible.
+	# Every five-card hand holds a set, which is what makes the forced trade at
+	# five always possible.
 	var all_hold := true
 	for a in 3:
 		for b in 3:
@@ -298,36 +295,34 @@ func test_cards() -> void:
 					for e in 3:
 						var hand: Array = []
 						for x in [a, b, c, d, e]:
-							hand.append({"terr": "", "design": x})
+							hand.append({"shape": x})
 						if Rules.sets_in(hand).is_empty():
 							all_hold = false
 	check("any five cards hold a set", all_hold)
 
-	# A trade at the start of a turn: armies, the +2, and the price going up.
+	# The best set is the one that pays most.
+	var h := [circle, circle, circle, star, star, star, diamond]
+	check("best set picks the stars", Rules.picks_value(h, Rules.best_set(h)) == 10)
+
+	# A trade at the start of a turn.
 	var gs := GameState.new(777)
 	gs.setup(3, [], true)
 	var seat := gs.current
-	var held: String = Rules.territories_of(gs.owner, seat)[0]
-	gs.hands[seat] = [
-		{"terr": held, "design": Rules.INFANTRY},
-		{"terr": "", "design": Rules.WILD},
-		{"terr": "", "design": Rules.WILD},
-	]
+	gs.hands[seat] = [star, star, circle, star]
 	var pool_before := gs.pool
-	var armies_before := int(gs.armies[held])
 	check("can trade at the start of the turn", gs.can_trade())
+	check("hand shows the value", gs.next_trade_value() == 10)
 	check("trade succeeds", gs.trade())
-	check("first set pays 4", gs.pool == pool_before + 4, "pool %d" % gs.pool)
-	check("+2 lands on the pictured territory", int(gs.armies[held]) == armies_before + 2)
-	check("the next set is worth 6", gs.next_trade_value() == 6)
-	check("traded cards are discarded", gs.discard.size() == 3 and gs.hand().is_empty())
+	check("three stars add 10", gs.pool == pool_before + 10, "pool %d" % gs.pool)
+	check("traded cards are discarded", gs.discard.size() == 3 and gs.hand().size() == 1)
+	check("the same set pays the same again", Rules.set_value([star, star, star]) == 10)
 
 	# Five in hand at the start of a turn blocks the attack phase until traded.
 	gs = GameState.new(778)
 	gs.setup(3, [], true)
 	var five: Array = []
 	for i in 5:
-		five.append({"terr": "", "design": i % 3})
+		five.append({"shape": i % 3})
 	gs.hands[gs.current] = five
 	gs.deploy(Rules.territories_of(gs.owner, gs.current)[0], gs.pool)
 	gs.set_phase(GameState.PHASE_ATTACK)
@@ -433,14 +428,17 @@ func test_playthrough() -> void:
 			var cards := gs.deck.size() + gs.discard.size()
 			for h in gs.hands:
 				cards += (h as Array).size()
-			check("seed %d all 44 cards accounted for" % seed_v, cards == 44, "got %d" % cards)
+			check("seed %d all 42 cards accounted for" % seed_v, cards == 42, "got %d" % cards)
 
 
 ## The screen scripts are not exercised by the rules checks, so compile them
 ## here: a typo in one would otherwise only show as a blank screen on a phone.
 func test_scripts_compile() -> void:
 	print("\nscripts")
-	for path in ["res://main.gd", "res://ui/map_view.gd", "res://ui/kit.gd"]:
+	for path in [
+		"res://main.gd", "res://ui/map_view.gd", "res://ui/kit.gd", "res://ui/menu.gd",
+		"res://ui/card_art.gd", "res://data/settings.gd",
+	]:
 		var s: GDScript = load(path)
 		check("%s compiles" % path.get_file(), s != null and s.can_instantiate())
 
