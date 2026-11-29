@@ -54,7 +54,13 @@ const SEATS := [
 ]
 
 
+## Territories nobody has claimed yet, during setup.
+const UNCLAIMED := Color("#595d6c")
+
+
 static func seat_color(seat: int) -> Color:
+	if seat < 0:
+		return UNCLAIMED
 	return SEATS[seat % SEATS.size()]["color"]
 
 

@@ -6,10 +6,13 @@ extends Control
 
 const BOT_STEP := 0.30       ## seconds between one bot action and the next
 const TURN_PAUSE := 0.80     ## beat at the start of a bot turn, so it reads
+const SETUP_STEP := 0.07     ## bots claim and place quickly; there are a lot
 const DICE_FRAMES := 7       ## tumbles before the roll settles, as in the design
 const DICE_TICK := 0.09
 
 const PHASE_TITLES := {
+	GameState.PHASE_CLAIM: "Claim a territory",
+	GameState.PHASE_PLACE: "Station your armies",
 	GameState.PHASE_DEPLOY: "Place your armies",
 	GameState.PHASE_ATTACK: "Pick a fight",
 	GameState.PHASE_FORTIFY: "Tidy the borders",
@@ -22,6 +25,8 @@ var human_seats: Array = [0]
 
 var selected := ""
 var source := ""
+var attack_dice := 0         ## dice chosen for the next roll; 0 means the most
+var show_cards := false      ## the hand is open in the sheet
 var busy := false            ## an overlay owns the screen
 var dragging := false
 var drag_pos := Vector2.ZERO
@@ -38,6 +43,7 @@ var hint: Label
 var primary: Button
 var pool_chip: PanelContainer
 var pool_count: Label
+var cards_btn: Button
 var ticker: Label
 var sheet_host: Control
 var overlay: Control
@@ -71,14 +77,37 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 	# Hand every seat to a bot and let the real turn driver run, so the async
 	# loop that plays a bot turn gets exercised and not just its logic.
 	if state_name == "bots":
-		new_game(6, [], 20260826)
+		new_game(6, [], 20260826, true)
 		await get_tree().create_timer(12.0).timeout
 		await _write_shot(path)
 		return
 
-	new_game(6, [0], 20260826)
+	if state_name == "setup":
+		# The claiming round, partway through, with the human to move.
+		busy = true
+		new_game(6, [0], 20260826)
+		var bot := Bot.new()
+		while gs.phase == GameState.PHASE_CLAIM and gs.owner.values().count(GameState.UNCLAIMED) > 20:
+			gs.claim(bot.claim_choice(gs))
+		while gs.current != 0:
+			gs.claim(bot.claim_choice(gs))
+		_refresh()
+		await _write_shot(path)
+		return
+
 	busy = true          # keep the bot driver out of the way
+	new_game(6, [0], 20260826, true)
+	# The opening roll picks who starts; the shots below want the human on move.
+	if gs.current != 0:
+		gs.first_seat = 0
+		gs.current = 0
+		gs.begin_turn()
 	match state_name:
+		"cards":
+			gs.hands[gs.current] = [
+				gs.deck[0], gs.deck[1], gs.deck[2], {"terr": "", "design": Rules.WILD},
+			]
+			show_cards = true
 		"select":
 			selected = Rules.territories_of(gs.owner, 0)[0]
 		"attack":
@@ -120,6 +149,8 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 					var cta := built["cta"] as Button
 					cta.text = "Carry on"
 					cta.disabled = false
+					if not gs.pending_occupy.is_empty():
+						_offer_move_in(built)
 				break
 		"fortify":
 			gs.pool = 0
@@ -331,6 +362,16 @@ func _build_bottom() -> Control:
 	pool_chip.add_child(pc)
 	row.add_child(pool_chip)
 
+	# Your Risk cards: how many, and a tap opens the hand to trade.
+	cards_btn = Kit.button("0 cards", "secondary")
+	cards_btn.custom_minimum_size = Vector2(0, 44)
+	cards_btn.pressed.connect(func():
+		show_cards = not show_cards
+		selected = ""
+		_refresh()
+	)
+	row.add_child(cards_btn)
+
 	hint = Kit.label("", 12, Palette.TEXT_MUTED)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -348,11 +389,11 @@ func _build_bottom() -> Control:
 
 # --- game lifecycle ----------------------------------------------------------
 
-func new_game(count: int, humans: Array, seed_value: int = 0) -> void:
+func new_game(count: int, humans: Array, seed_value: int = 0, deal: bool = false) -> void:
 	player_count = count
 	human_seats = humans
 	gs = GameState.new(seed_value)
-	gs.setup(count, humans)
+	gs.setup(count, humans, deal)
 	bots.clear()
 	for i in count:
 		if not (i in humans):
@@ -361,11 +402,13 @@ func new_game(count: int, humans: Array, seed_value: int = 0) -> void:
 	map.state = gs
 	selected = ""
 	source = ""
-	busy = false
+	show_cards = false
 	_rebuild_chips()
 	_rebuild_phases()
 	_refresh()
-	_maybe_run_bot()
+	# Screenshot mode sets busy first so the bots stay still for the picture.
+	if not busy:
+		_maybe_run_bot()
 
 
 func _on_game_over(seat: int) -> void:
@@ -395,6 +438,9 @@ func _rebuild_chips() -> void:
 		top.add_child(nm)
 		col.add_child(top)
 		var stat := Kit.label("0 · 0a", 10, Palette.TEXT_MUTED)
+		# Six chips share a phone's width; never let the numbers widen the row.
+		stat.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		stat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col.add_child(stat)
 		chip.add_child(col)
 		chips.add_child(chip)
@@ -411,7 +457,11 @@ func _refresh_chips() -> void:
 		var is_turn: bool = seat == gs.current and gs.winner_seat == -1
 
 		var col := chip.get_child(0)
-		(col.get_child(1) as Label).text = "%d · %da" % [held, army]
+		# Card counts are public at the table; what is on them is not.
+		var cards: int = gs.hands[seat].size()
+		(col.get_child(1) as Label).text = (
+			"%d·%da·%dc" % [held, army, cards] if cards > 0 else "%d · %da" % [held, army]
+		)
 		var nm := col.get_child(0).get_child(1) as Label
 		nm.add_theme_color_override(
 			"font_color", Palette.TEXT_BRIGHT if alive else Palette.TEXT_FAINT
@@ -478,30 +528,53 @@ func _refresh() -> void:
 	if gs == null:
 		return
 	var mine: bool = gs.current in human_seats
-	kicker.text = ("TURN %d" % gs.turn_number).to_upper()
+	var setup := gs.in_setup()
+	kicker.text = "SETUP" if setup else ("TURN %d" % gs.turn_number).to_upper()
 	title.text = PHASE_TITLES.get(gs.phase, "")
 	seat_pill.text = gs.seat_name(gs.current)
 	seat_pill.add_theme_color_override("font_color", gs.seat_color(gs.current))
 	seat_note.text = "your move" if mine else "thinking…"
 	ticker.text = gs.ticker
 
-	pool_chip.visible = gs.phase == GameState.PHASE_DEPLOY and gs.pool > 0 and mine
-	pool_count.text = str(gs.pool)
+	# The stack to drag: opening armies during setup, new armies in a turn.
+	var stack: int = int(gs.setup_left[gs.current]) if setup else gs.pool
+	pool_chip.visible = mine and stack > 0 and gs.phase != GameState.PHASE_FORTIFY
+	pool_count.text = str(stack)
+	phase_row.get_parent().visible = not setup
+
+	# Whose hand the Cards button shows: the seat on the move if it is human,
+	# otherwise the first human at the table.
+	var viewer := _hand_viewer()
+	cards_btn.visible = not setup and viewer >= 0
+	if viewer >= 0:
+		var held: int = gs.hands[viewer].size()
+		cards_btn.text = "%d %s" % [held, "card" if held == 1 else "cards"]
 
 	if not mine:
 		hint.text = "%s is taking their turn." % gs.seat_name(gs.current)
 	else:
 		match gs.phase:
+			GameState.PHASE_CLAIM:
+				hint.text = "Tap an empty territory to claim it with one army."
+			GameState.PHASE_PLACE:
+				hint.text = "Add one army to a territory you hold. %d left." % stack
 			GameState.PHASE_DEPLOY:
-				hint.text = (
-					"Drag the stack onto a territory you hold, or tap one and place."
-					if gs.pool > 0 else "All placed. On to the fun part."
-				)
+				if gs.must_trade():
+					hint.text = "Five cards in hand: trade in a set before you go on."
+				elif gs.pool > 0:
+					hint.text = "Drag the stack onto a territory you hold, or tap one and place."
+				else:
+					hint.text = "All placed. On to the fun part."
 			GameState.PHASE_ATTACK:
-				hint.text = (
-					"Tap a glowing neighbour to roll against it." if source != ""
-					else "Tap one of yours with 2+ armies to muster."
-				)
+				if gs.forced_trade:
+					hint.text = "Six cards or more: trade sets until you hold four or fewer."
+				elif gs.pool > 0:
+					hint.text = "Place your new armies before the next attack."
+				else:
+					hint.text = (
+						"Tap a glowing neighbour to roll against it." if source != ""
+						else "Tap one of yours with 2+ armies to muster."
+					)
 			GameState.PHASE_FORTIFY:
 				hint.text = (
 					"Tap an adjacent territory of yours to send armies." if source != ""
@@ -509,20 +582,30 @@ func _refresh() -> void:
 				)
 
 	match gs.phase:
+		GameState.PHASE_CLAIM, GameState.PHASE_PLACE:
+			primary.text = "Auto-place"
+			primary.disabled = not mine
 		GameState.PHASE_DEPLOY:
-			primary.text = "Deploy first" if gs.pool > 0 else "To attack"
-			primary.disabled = gs.pool > 0 or not mine
+			if gs.must_trade():
+				primary.text = "Trade first"
+			else:
+				primary.text = "Deploy first" if gs.pool > 0 else "To attack"
+			primary.disabled = gs.pool > 0 or gs.must_trade() or not mine
 		GameState.PHASE_ATTACK:
 			primary.text = "To fortify"
-			primary.disabled = not mine
+			primary.disabled = not mine or gs.pool > 0 or gs.forced_trade
 		_:
 			primary.text = "End turn"
 			primary.disabled = not mine
 
+	# A forced trade opens the hand by itself.
+	if mine and gs.must_trade() and not busy:
+		show_cards = true
+
 	map.selected = selected
 	map.source = source
 	# The sheet covers the commentary, so get it out of the way.
-	ticker.get_parent().visible = selected == "" or gs.winner_seat != -1
+	ticker.get_parent().visible = (selected == "" and not show_cards) or gs.winner_seat != -1
 	map.queue_redraw()
 	_refresh_chips()
 	_refresh_phases()
@@ -531,10 +614,21 @@ func _refresh() -> void:
 
 # --- the contextual sheet ----------------------------------------------------
 
+func _hand_viewer() -> int:
+	if gs.current in human_seats:
+		return gs.current
+	return human_seats[0] if not human_seats.is_empty() else -1
+
+
 func _rebuild_sheet() -> void:
 	for c in sheet_host.get_children():
 		c.queue_free()
-	if selected == "" or gs.winner_seat != -1:
+	if gs.winner_seat != -1:
+		return
+	if show_cards and _hand_viewer() >= 0:
+		_build_cards_sheet()
+		return
+	if selected == "":
 		return
 
 	var seat: int = gs.current
@@ -566,10 +660,14 @@ func _rebuild_sheet() -> void:
 	name_row.add_child(nm)
 	name_col.add_child(name_row)
 	var code := World.continent_of(selected)
+	var held_by := "unclaimed"
+	if mine:
+		held_by = "yours"
+	elif owner_seat != GameState.UNCLAIMED:
+		held_by = gs.seat_name(owner_seat)
 	name_col.add_child(Kit.label(
 		"%s · +%d for the full set · %s" % [
-			World.CONTINENTS[code]["name"], World.CONTINENTS[code]["bonus"],
-			"yours" if mine else gs.seat_name(owner_seat),
+			World.CONTINENTS[code]["name"], World.CONTINENTS[code]["bonus"], held_by,
 		], 11, Palette.TEXT_MUTED
 	))
 	head.add_child(name_col)
@@ -599,8 +697,32 @@ func _rebuild_sheet() -> void:
 func _add_sheet_actions(col: VBoxContainer, mine: bool, is_target: bool) -> void:
 	var seat: int = gs.current
 
-	# Deploy: place one, or dump the lot.
-	if gs.phase == GameState.PHASE_DEPLOY and mine and gs.pool > 0:
+	# Setup: claim an empty square, or add one opening army to your own.
+	if gs.phase == GameState.PHASE_CLAIM:
+		if gs.owner[selected] == GameState.UNCLAIMED:
+			var take := Kit.button("Claim %s" % World.terr_name(selected), "primary")
+			take.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			take.pressed.connect(func(): _setup_move(selected))
+			col.add_child(take)
+		else:
+			col.add_child(_note("Already claimed. Pick an empty territory."))
+		return
+	if gs.phase == GameState.PHASE_PLACE:
+		if mine:
+			var add := Kit.button("Add 1 army", "primary")
+			add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			add.pressed.connect(func(): _setup_move(selected))
+			col.add_child(add)
+		else:
+			col.add_child(_note("Opening armies go on your own territories."))
+		return
+
+	# Deploy: place one, or dump the lot. Mid-attack too, after a forced trade.
+	var placing: bool = (
+		gs.phase == GameState.PHASE_DEPLOY
+		or (gs.phase == GameState.PHASE_ATTACK and not gs.forced_trade)
+	)
+	if placing and mine and gs.pool > 0:
 		var row := Kit.hbox(7)
 		var one := Kit.button("Place 1", "secondary")
 		one.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -625,32 +747,45 @@ func _add_sheet_actions(col: VBoxContainer, mine: bool, is_target: bool) -> void
 			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			pick.pressed.connect(func():
 				source = selected
+				attack_dice = 0
 				gs.ticker = "Mustered in %s. Pick a neighbour." % World.terr_name(selected)
 				_refresh()
 			)
 			col.add_child(pick)
 
-	# Strike: the odds, then the roll.
-	if gs.phase == GameState.PHASE_ATTACK and not mine and is_target and source != "":
-		var a_dice := Rules.attack_dice(int(gs.armies[source]))
+	# Strike: choose the dice, see the odds, then roll.
+	if gs.can_attack_now() and not mine and is_target and source != "":
+		var most := Rules.attack_dice(int(gs.armies[source]))
+		var a_dice := most if attack_dice <= 0 or attack_dice > most else attack_dice
 		var d_dice := Rules.defend_dice(int(gs.armies[selected]))
 		var box := Kit.panel(Palette.with_alpha(Palette.ACCENT, 0.10), Palette.ACCENT_800, 9, 10)
 		var bcol := Kit.vbox(9)
 		var odds := Kit.label(
-			"%d dice from %s against %d. %s" % [
-				a_dice, World.terr_name(source), d_dice,
+			"%d %s from %s against %d. %s" % [
+				a_dice, "die" if a_dice == 1 else "dice", World.terr_name(source), d_dice,
 				"The maths likes you." if int(gs.armies[source]) - 1 > int(gs.armies[selected])
 				else "The maths is being polite about it.",
 			], 11, Palette.TEXT_BRIGHT
 		)
 		odds.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		bcol.add_child(odds)
+		# More dice, better odds - but more to lose, and more must move in.
+		if most > 1:
+			var drow := Kit.hbox(6)
+			drow.add_child(Kit.label("Dice", 11, Palette.TEXT_DIM))
+			for n in range(1, most + 1):
+				var b := Kit.button(str(n), "primary" if n == a_dice else "secondary")
+				b.custom_minimum_size = Vector2(36, 30)
+				var pick := n
+				b.pressed.connect(func(): attack_dice = pick; _refresh())
+				drow.add_child(b)
+			bcol.add_child(drow)
 		var brow := Kit.hbox(7)
 		var back := Kit.button("Back off", "ghost")
 		back.pressed.connect(func(): source = ""; _refresh())
 		var go := Kit.button("Roll the bones", "primary")
 		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		go.pressed.connect(func(): _strike(source, selected))
+		go.pressed.connect(func(): _strike(source, selected, a_dice))
 		brow.add_child(back)
 		brow.add_child(go)
 		bcol.add_child(brow)
@@ -684,9 +819,79 @@ func _add_sheet_actions(col: VBoxContainer, mine: bool, is_target: bool) -> void
 	elif gs.phase == GameState.PHASE_FORTIFY and gs.has_fortified:
 		note = "You have already moved this turn."
 	if note != "":
-		var n := Kit.label(note, 11, Palette.TEXT_DIM)
-		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		col.add_child(n)
+		col.add_child(_note(note))
+
+
+func _note(text: String) -> Label:
+	var n := Kit.label(text, 11, Palette.TEXT_DIM)
+	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return n
+
+
+## The hand: every card, and a button to cash in the best set it holds.
+func _build_cards_sheet() -> void:
+	var seat := _hand_viewer()
+	var hand: Array = gs.hands[seat]
+	var card := Kit.panel(Palette.with_alpha(Palette.PANEL, 0.97), Palette.BORDER_MID, 14, 13)
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	var col := Kit.vbox(9)
+
+	var head := Kit.hbox(8)
+	var ttl := Kit.label("Risk cards", 16, Palette.TEXT, "medium")
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(ttl)
+	head.add_child(Kit.label("next set +%d" % gs.next_trade_value(), 11, Palette.ACCENT_300))
+	var close := Kit.button("✕", "secondary")
+	close.custom_minimum_size = Vector2(26, 26)
+	close.pressed.connect(func(): show_cards = false; _refresh())
+	head.add_child(close)
+	col.add_child(head)
+
+	if hand.is_empty():
+		col.add_child(_note("No cards yet. Take a territory in a turn to earn one."))
+	else:
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 6)
+		grid.add_theme_constant_override("v_separation", 6)
+		for c in hand:
+			var chip := Kit.panel(Palette.DEEP, Palette.BORDER, 8, 7)
+			chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var ccol := Kit.vbox(1)
+			var design := int(c["design"])
+			ccol.add_child(Kit.kicker(Rules.DESIGN_NAMES[design], Palette.ACCENT_300))
+			var where := "any set" if design == Rules.WILD else World.terr_name(c["terr"])
+			var ink: Color = Palette.TEXT_BRIGHT
+			if design != Rules.WILD and gs.owner.get(c["terr"], -1) == seat:
+				ink = Palette.seat_color(seat)
+				where += " ✓"
+			var l := Kit.label(where, 12, ink)
+			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			ccol.add_child(l)
+			chip.add_child(ccol)
+			grid.add_child(chip)
+		col.add_child(grid)
+
+	var my_turn: bool = seat == gs.current
+	if my_turn and gs.can_trade():
+		var trade := Kit.button("Trade a set for %d armies" % gs.next_trade_value(), "primary")
+		trade.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		trade.pressed.connect(func():
+			gs.trade()
+			if not gs.can_trade():
+				show_cards = false
+			_refresh()
+		)
+		col.add_child(trade)
+	elif not Rules.sets_in(hand).is_empty():
+		col.add_child(_note("Sets can be traded at the start of your turn."))
+	else:
+		col.add_child(_note(
+			"Sets: three alike, one of each, or any two with a wild. ✓ marks ground you hold: +2 there."
+		))
+
+	card.add_child(col)
+	sheet_host.add_child(card)
 
 
 # --- player actions ----------------------------------------------------------
@@ -719,6 +924,9 @@ func _on_primary() -> void:
 	if busy or not (gs.current in human_seats):
 		return
 	match gs.phase:
+		GameState.PHASE_CLAIM, GameState.PHASE_PLACE:
+			_auto_place()
+			return
 		GameState.PHASE_DEPLOY:
 			gs.set_phase(GameState.PHASE_ATTACK)
 		GameState.PHASE_ATTACK:
@@ -737,10 +945,39 @@ func _fortify(from_id: String, to_id: String, n: int) -> void:
 	_refresh()
 
 
+## One claim or one opening army, then the bots take their goes until it comes
+## back round.
+func _setup_move(id: String) -> void:
+	var ok: bool = gs.claim(id) if gs.phase == GameState.PHASE_CLAIM else gs.place(id)
+	if not ok:
+		return
+	map.ping(World.centroid(id), Palette.seat_color(gs.owner[id]))
+	selected = ""
+	_refresh()
+	_maybe_run_bot()
+
+
+## Hand the human's remaining setup to the bot logic: every claim and opening
+## army they still have to make, chosen as a bot would.
+func _auto_place() -> void:
+	var me: int = gs.current
+	var helper := Bot.new()
+	bots[me] = helper
+	gs.seats[me]["is_bot"] = true
+	selected = ""
+	_refresh()
+	await _run_bot_turn(true)
+	# Back in charge once the war itself starts.
+	gs.seats[me]["is_bot"] = false
+	bots.erase(me)
+	_refresh()
+	_maybe_run_bot()
+
+
 # --- drag a stack onto the map -----------------------------------------------
 
 func _on_pool_input(event: InputEvent) -> void:
-	if busy or gs.pool <= 0 or not (gs.current in human_seats):
+	if busy or not (gs.current in human_seats) or not pool_chip.visible:
 		return
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		if (event as InputEventMouseButton).pressed:
@@ -780,6 +1017,9 @@ func _drop_stack(at: Vector2) -> void:
 	var id := map.territory_at(local)
 	if id == "":
 		return
+	if gs.in_setup():
+		_setup_move(id)
+		return
 	if gs.owner[id] != gs.current:
 		gs.ticker = "That one is not yours. Try elsewhere."
 		_refresh()
@@ -804,10 +1044,10 @@ func _draw() -> void:
 
 # --- combat ------------------------------------------------------------------
 
-func _strike(from_id: String, to_id: String) -> void:
+func _strike(from_id: String, to_id: String, dice: int = 0) -> void:
 	if busy:
 		return
-	var info := gs.attack(from_id, to_id)
+	var info := gs.attack(from_id, to_id, dice)
 	if info.is_empty():
 		return
 	_run_combat(info)
@@ -834,10 +1074,46 @@ func _run_combat(info: Dictionary) -> void:
 	_fill_dice(atk_row, info["atk"], true)
 	_fill_dice(def_row, info["def"], false)
 	result.text = info["text"]
-	cta.text = "Carry on"
 	cta.disabled = false
 	(built["title"] as Label).text = "Territory taken" if info["captured"] else "They held"
+	if not gs.pending_occupy.is_empty():
+		_offer_move_in(built)
+	else:
+		cta.text = "Carry on"
 	_refresh()
+
+
+## After a capture: at least the dice rolled must walk in, and up to all but
+## one may. Starts at the most, which is usually the right call.
+func _offer_move_in(built: Dictionary) -> void:
+	var p: Dictionary = gs.pending_occupy
+	var move: Dictionary = built["move"]
+	move["n"] = int(p["max"])
+	var row: HBoxContainer = built["move_row"]
+	var count: Label = built["move_count"]
+	var cta: Button = built["cta"]
+	var show := func():
+		count.text = str(int(move["n"]))
+		cta.text = "Move %d into %s" % [int(move["n"]), World.terr_name(p["to"])]
+	var less := Kit.button("−", "secondary")
+	less.custom_minimum_size = Vector2(40, 34)
+	less.pressed.connect(func():
+		move["n"] = maxi(int(p["min"]), int(move["n"]) - 1)
+		show.call()
+	)
+	var more := Kit.button("+", "secondary")
+	more.custom_minimum_size = Vector2(40, 34)
+	more.pressed.connect(func():
+		move["n"] = mini(int(p["max"]), int(move["n"]) + 1)
+		show.call()
+	)
+	row.add_child(Kit.label("Armies moving in (%d–%d)" % [int(p["min"]), int(p["max"])],
+		11, Palette.TEXT_MUTED))
+	row.add_child(less)
+	row.add_child(count)
+	row.add_child(more)
+	row.visible = true
+	show.call()
 
 
 func _build_combat_panel(info: Dictionary) -> Dictionary:
@@ -883,9 +1159,21 @@ func _build_combat_panel(info: Dictionary) -> Dictionary:
 	result.custom_minimum_size = Vector2(0, 40)
 	col.add_child(result)
 
+	# How many walk into a captured territory; filled in only after a capture.
+	var move := {"n": 0}
+	var move_row := Kit.hbox(8)
+	move_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	move_row.visible = false
+	var move_count := Kit.label("0", 18, Palette.ACCENT_300, "semibold")
+	move_count.custom_minimum_size = Vector2(30, 0)
+	move_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(move_row)
+
 	var cta := Kit.button("Rolling…", "primary")
 	cta.disabled = true
 	cta.pressed.connect(func():
+		if not gs.pending_occupy.is_empty():
+			gs.occupy(int(move["n"]))
 		shade.queue_free()
 		busy = false
 		# Stay mustered if the attacker can still swing.
@@ -898,7 +1186,7 @@ func _build_combat_panel(info: Dictionary) -> Dictionary:
 	card.add_child(col)
 
 	return {"card": card, "atk": atk_row, "def": def_row, "result": result,
-		"cta": cta, "title": ttl}
+		"cta": cta, "title": ttl, "move": move, "move_row": move_row, "move_count": move_count}
 
 
 func _fill_dice(row: HBoxContainer, values: Array, attacking: bool) -> void:
@@ -931,29 +1219,41 @@ func _maybe_run_bot() -> void:
 ## Both are loops rather than recursion: a stretch of bot turns can run to
 ## thousands of actions, and recursing would nest a coroutine for every one of
 ## them and leak the lot.
-func _run_bot_turn() -> void:
+##
+## `setup_only` stops the moment setup is over, for a human who handed their
+## own claims and placements to the bot logic but wants to play the war.
+func _run_bot_turn(setup_only: bool = false) -> void:
 	busy = true
-	while gs.is_bot_turn() and gs.winner_seat == -1:
+	while gs.is_bot_turn() and gs.winner_seat == -1 and (not setup_only or gs.in_setup()):
 		selected = ""
 		source = ""
 		_refresh()
-		await get_tree().create_timer(TURN_PAUSE).timeout
+		# Setup is one army a go, so a long pause before each would drag.
+		await get_tree().create_timer(SETUP_STEP if gs.in_setup() else TURN_PAUSE).timeout
 		if not is_inside_tree():
 			return
 
 		var seat: int = gs.current
+		if not bots.has(seat):
+			break
+		var was_setup := gs.in_setup()
 		var guard := 0
-		# end_turn moves `current` on, which is what breaks this loop.
+		# end_turn (or a claim or placement) moves `current` on, which is what
+		# breaks this loop.
 		while gs.current == seat and gs.winner_seat == -1 and guard < 400:
 			guard += 1
 			var action := (bots[seat] as Bot).next_action(gs)
 			Bot.apply(gs, action)
-			# Show where a bot is striking, without the full dice ceremony.
-			if action.get("kind", "") == "attack":
-				map.ping(World.centroid(action["to"]), Palette.seat_color(seat))
+			var kind: String = action.get("kind", "")
+			# Show where a bot is striking or settling, without the dice ceremony.
+			if kind == "attack" or kind == "claim" or kind == "place":
+				var at: String = action["to"] if kind == "attack" else action["id"]
+				map.ping(World.centroid(at), Palette.seat_color(seat))
 			_refresh()
 			if not is_inside_tree():
 				return
+			if was_setup:
+				break
 			await get_tree().create_timer(BOT_STEP).timeout
 
 	busy = false
@@ -993,6 +1293,7 @@ func _show_victory(seat: int) -> void:
 	var again := Kit.button("Play again", "primary")
 	again.pressed.connect(func():
 		shade.queue_free()
+		busy = false
 		new_game(player_count, human_seats)
 	)
 	col.add_child(again)

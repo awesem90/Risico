@@ -327,7 +327,10 @@ func _draw_territories() -> void:
 		var is_src := id == source
 		var is_hi: bool = hi.has(id)
 		var deployable: bool = (
-			state.phase == GameState.PHASE_DEPLOY and state.pool > 0 and owner_seat == seat
+			(state.pool > 0 and owner_seat == seat
+				and (state.phase == GameState.PHASE_DEPLOY or state.phase == GameState.PHASE_ATTACK))
+			or (state.phase == GameState.PHASE_CLAIM and owner_seat == GameState.UNCLAIMED)
+			or (state.phase == GameState.PHASE_PLACE and owner_seat == seat)
 		)
 
 		var fill: Color
@@ -407,6 +410,9 @@ func _draw_badges() -> void:
 		if c.x < -20.0 or c.x > size.x + 20.0 or c.y < -20.0 or c.y > size.y + 20.0:
 			continue
 		var seat: int = state.owner[id]
+		# Nothing to count on an empty territory during the claiming round.
+		if seat == GameState.UNCLAIMED:
+			continue
 		draw_circle(c, r, Palette.BG)
 		draw_arc(c, r, 0.0, TAU, 24, Palette.seat_color(seat), 1.3, true)
 		var text := str(int(state.armies[id]))

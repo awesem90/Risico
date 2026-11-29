@@ -25,10 +25,15 @@ func _note_turn(gs: GameState) -> void:
 		_attacks_this_turn = 0
 
 
-## The next thing this bot wants to do. Kinds: deploy, attack, phase, end_turn.
+## The next thing this bot wants to do. Kinds: claim, place, trade, deploy,
+## attack, occupy, fortify, phase, end_turn.
 func next_action(gs: GameState) -> Dictionary:
 	_note_turn(gs)
 	match gs.phase:
+		GameState.PHASE_CLAIM:
+			return {"kind": "claim", "id": claim_choice(gs)}
+		GameState.PHASE_PLACE:
+			return {"kind": "place", "id": _front_choice(gs)}
 		GameState.PHASE_DEPLOY:
 			return _deploy_action(gs)
 		GameState.PHASE_ATTACK:
@@ -38,14 +43,41 @@ func next_action(gs: GameState) -> Dictionary:
 	return {"kind": "end_turn"}
 
 
-# --- deploy ------------------------------------------------------------------
+# --- setup -------------------------------------------------------------------
 
-## Reinforce the front, worst-threatened first. Recomputed every call, so the
-## armies spread out naturally as each garrison fills up.
-func _deploy_action(gs: GameState) -> Dictionary:
-	if gs.pool <= 0:
-		return {"kind": "phase", "to": GameState.PHASE_ATTACK}
+## Build towards a continent: favour ones we already have a foothold in and
+## rivals do not, small ones over big ones, and squares touching our own.
+func claim_choice(gs: GameState) -> String:
+	var best := ""
+	var best_score := -INF
+	for id in World.ids():
+		if gs.owner[id] != GameState.UNCLAIMED:
+			continue
+		var code := World.continent_of(id)
+		var members := World.in_continent(code)
+		var mine := 0
+		var theirs := 0
+		for m in members:
+			if gs.owner[m] == gs.current:
+				mine += 1
+			elif gs.owner[m] != GameState.UNCLAIMED:
+				theirs += 1
+		var score := float(mine) * 2.0 - float(theirs) * 1.5
+		score += float(World.CONTINENTS[code]["bonus"]) / float(members.size()) * 3.0
+		for n in World.neighbours(id):
+			if gs.owner[n] == gs.current:
+				score += 0.8
+		# A whisker of noise so six bots do not all chase the same square.
+		score += gs.rng.die() * 0.05
+		if score > best_score:
+			best_score = score
+			best = id
+	return best
 
+
+## The territory that most needs another army: the one under the heaviest
+## enemy pressure relative to its garrison.
+func _front_choice(gs: GameState) -> String:
 	var mine := Rules.territories_of(gs.owner, gs.current)
 	var best := ""
 	var best_score := -INF
@@ -63,19 +95,37 @@ func _deploy_action(gs: GameState) -> Dictionary:
 		if score > best_score:
 			best_score = score
 			best = id
-
 	# Landlocked everywhere (rare, but possible late) - just pile it somewhere.
-	if best == "":
+	if best == "" and not mine.is_empty():
 		best = mine[0]
+	return best
 
+
+# --- deploy ------------------------------------------------------------------
+
+## Cash in every set on hand, then reinforce the front, worst-threatened first.
+## Recomputed every call, so the armies spread out as each garrison fills up.
+func _deploy_action(gs: GameState) -> Dictionary:
+	if gs.can_trade():
+		return {"kind": "trade"}
+	if gs.pool <= 0:
+		return {"kind": "phase", "to": GameState.PHASE_ATTACK}
 	# Place in thirds so the spread gets a chance to rebalance between drops.
 	var chunk: int = maxi(1, gs.pool / 3)
-	return {"kind": "deploy", "id": best, "n": mini(chunk, gs.pool)}
+	return {"kind": "deploy", "id": _front_choice(gs), "n": mini(chunk, gs.pool)}
 
 
 # --- attack ------------------------------------------------------------------
 
 func _attack_action(gs: GameState) -> Dictionary:
+	# Loose ends from the last battle come first.
+	if not gs.pending_occupy.is_empty():
+		return {"kind": "occupy", "n": _occupy_choice(gs)}
+	if gs.forced_trade and gs.can_trade():
+		return {"kind": "trade"}
+	if gs.pool > 0:
+		return {"kind": "deploy", "id": _front_choice(gs), "n": gs.pool}
+
 	if _attacks_this_turn >= MAX_ATTACKS_PER_TURN:
 		return {"kind": "phase", "to": GameState.PHASE_FORTIFY}
 
@@ -94,6 +144,9 @@ func _attack_action(gs: GameState) -> Dictionary:
 			# Prefer the fight that finishes a continent.
 			if _would_complete_continent(gs, n):
 				margin += 3.0
+			# Knocking a seat out wins their cards.
+			if Rules.territories_of(gs.owner, gs.owner[n]).size() == 1:
+				margin += 2.0
 			if margin > best_margin:
 				best_margin = margin
 				best_from = id
@@ -102,7 +155,19 @@ func _attack_action(gs: GameState) -> Dictionary:
 	if best_from == "":
 		return {"kind": "phase", "to": GameState.PHASE_FORTIFY}
 	_attacks_this_turn += 1
+	# Always roll the most dice allowed - it is the better odds every time.
 	return {"kind": "attack", "from": best_from, "to": best_to}
+
+
+## How many armies follow a capture in. Push everything forward when the
+## square left behind is safe; otherwise split the stack between the two.
+func _occupy_choice(gs: GameState) -> int:
+	var p: Dictionary = gs.pending_occupy
+	var from_id: String = p["from"]
+	if not Rules.is_border(gs.owner, gs.current, from_id):
+		return int(p["max"])
+	var total: int = int(gs.armies[from_id]) + int(p["min"])
+	return clampi(total / 2, int(p["min"]), int(p["max"]))
 
 
 ## Would taking this territory hand us the whole continent?
@@ -151,10 +216,18 @@ func _fortify_action(gs: GameState) -> Dictionary:
 ## Apply an action to the state. Returns the battle detail when one was fought.
 static func apply(gs: GameState, action: Dictionary) -> Dictionary:
 	match action.get("kind", ""):
+		"claim":
+			gs.claim(action["id"])
+		"place":
+			gs.place(action["id"])
+		"trade":
+			gs.trade()
 		"deploy":
 			gs.deploy(action["id"], int(action["n"]))
 		"attack":
-			return gs.attack(action["from"], action["to"])
+			return gs.attack(action["from"], action["to"], int(action.get("dice", 0)))
+		"occupy":
+			gs.occupy(int(action["n"]))
 		"fortify":
 			gs.fortify(action["from"], action["to"], int(action["n"]))
 		"phase":

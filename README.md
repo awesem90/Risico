@@ -3,13 +3,14 @@
 A Risk-alike strategy game for Android phones, built in Godot 4.2. Play against five bots on a world map
 of 42 territories.
 
-* Deploy, attack and fortify each turn, with dice combat
+* Classic World Domination rules from the Parker Brothers rulebook: claim the board in turn,
+  deploy, attack (you choose 1-3 dice) and fortify, with Risk cards traded in sets
 * 2-6 seats, heuristic bots, continent bonuses, win detection
 * Pan and pinch-zoom board over the player map
 
 ## Download
 
-Grab `Risico-0.2.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.3.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 

@@ -130,8 +130,9 @@ func test_dice_counts() -> void:
 	check("10 armies still roll 3", Rules.attack_dice(10) == 3)
 	check("1 defender rolls 1", Rules.defend_dice(1) == 1)
 	check("5 defenders roll 2", Rules.defend_dice(5) == 2)
-	check("occupy leaves one behind", Rules.occupy_count(2) == 1)
-	check("occupy caps at 3", Rules.occupy_count(9) == 3)
+	check("move in at least the dice rolled", Rules.occupy_min(3, 9) == 3)
+	check("move in never strips the last army", Rules.occupy_min(3, 2) == 1)
+	check("move in up to all but one", Rules.occupy_max(9) == 8)
 
 
 func test_battle_math() -> void:
@@ -176,10 +177,10 @@ func test_battle_math() -> void:
 
 
 func test_setup() -> void:
-	print("\nsetup")
+	print("\nsetup, dealt")
 	for count in [2, 3, 4, 5, 6]:
 		var gs := GameState.new(4242 + count)
-		gs.setup(count)
+		gs.setup(count, [0], true)
 		var held := 0
 		var spread := []
 		for seat in count:
@@ -202,15 +203,181 @@ func test_setup() -> void:
 		check("%dp every territory garrisoned" % count, empty.is_empty(), str(empty))
 
 
+## The rulebook setup: claim one empty territory each in turn, then place the
+## rest one at a time, then the first player takes the first turn.
+func test_claiming() -> void:
+	print("\nsetup, claimed in turn")
+	var gs := GameState.new(5150)
+	gs.setup(6, [])
+	check("starts in the claiming round", gs.phase == GameState.PHASE_CLAIM)
+	check("the opening roller claims first", gs.current == gs.first_seat)
+	var opener := gs.first_seat
+	var bot := Bot.new()
+
+	var first_id := bot.claim_choice(gs)
+	check("claim an empty territory", gs.claim(first_id))
+	check("turn passes to the left", gs.current == (opener + 1) % 6, "now %d" % gs.current)
+	check("cannot claim a taken one", not gs.claim(first_id))
+	check("cannot place while claiming", not gs.place(first_id))
+
+	var steps := 0
+	while gs.phase == GameState.PHASE_CLAIM and steps < 100:
+		gs.claim(bot.claim_choice(gs))
+		steps += 1
+	check("42 claims fill the board", steps == 41, "took %d more" % steps)
+	check("then the placing round", gs.phase == GameState.PHASE_PLACE)
+	var unclaimed := 0
+	for id in gs.owner:
+		if gs.owner[id] == GameState.UNCLAIMED:
+			unclaimed += 1
+	check("nothing left unclaimed", unclaimed == 0)
+	var enemy := ""
+	for id in gs.owner:
+		if gs.owner[id] != gs.current:
+			enemy = id
+			break
+	check("cannot place on someone else's", not gs.place(enemy))
+
+	steps = 0
+	while gs.in_setup() and steps < 400:
+		Bot.apply(gs, bot.next_action(gs))
+		steps += 1
+	check("placing ends in a real turn", gs.phase == GameState.PHASE_DEPLOY)
+	check("the opener takes the first turn", gs.current == opener)
+	var short: Array = []
+	for seat in 6:
+		var total := Rules.army_total(gs.owner, gs.armies, seat)
+		if total != 20:
+			short.append("seat %d has %d" % [seat, total])
+	check("every seat placed exactly 20", short.is_empty(), str(short))
+
+
+func test_cards() -> void:
+	print("\ncards")
+	var deck := Rules.full_deck()
+	check("44 cards: 42 territories and 2 wild", deck.size() == 44)
+	var per := [0, 0, 0, 0]
+	for c in deck:
+		per[int(c["design"])] += 1
+	check("14 of each design", per[0] == 14 and per[1] == 14 and per[2] == 14, str(per))
+
+	var inf := {"terr": "alaska", "design": Rules.INFANTRY}
+	var cav := {"terr": "peru", "design": Rules.CAVALRY}
+	var art := {"terr": "china", "design": Rules.ARTILLERY}
+	var wild := {"terr": "", "design": Rules.WILD}
+	check("three alike is a set", Rules.is_set([inf, inf, inf]))
+	check("one of each is a set", Rules.is_set([inf, cav, art]))
+	check("two plus a wild is a set", Rules.is_set([inf, cav, wild]))
+	check("two alike and one other is not", not Rules.is_set([inf, inf, cav]))
+
+	var values: Array = []
+	for i in 9:
+		values.append(Rules.trade_value(i))
+	check("sets pay 4 6 8 10 12 15 20 25 30", values == [4, 6, 8, 10, 12, 15, 20, 25, 30],
+		str(values))
+
+	# Every five-card hand without wilds holds a set, which is what makes the
+	# forced trade at five always possible.
+	var all_hold := true
+	for a in 3:
+		for b in 3:
+			for c in 3:
+				for d in 3:
+					for e in 3:
+						var hand: Array = []
+						for x in [a, b, c, d, e]:
+							hand.append({"terr": "", "design": x})
+						if Rules.sets_in(hand).is_empty():
+							all_hold = false
+	check("any five cards hold a set", all_hold)
+
+	# A trade at the start of a turn: armies, the +2, and the price going up.
+	var gs := GameState.new(777)
+	gs.setup(3, [], true)
+	var seat := gs.current
+	var held: String = Rules.territories_of(gs.owner, seat)[0]
+	gs.hands[seat] = [
+		{"terr": held, "design": Rules.INFANTRY},
+		{"terr": "", "design": Rules.WILD},
+		{"terr": "", "design": Rules.WILD},
+	]
+	var pool_before := gs.pool
+	var armies_before := int(gs.armies[held])
+	check("can trade at the start of the turn", gs.can_trade())
+	check("trade succeeds", gs.trade())
+	check("first set pays 4", gs.pool == pool_before + 4, "pool %d" % gs.pool)
+	check("+2 lands on the pictured territory", int(gs.armies[held]) == armies_before + 2)
+	check("the next set is worth 6", gs.next_trade_value() == 6)
+	check("traded cards are discarded", gs.discard.size() == 3 and gs.hand().is_empty())
+
+	# Five in hand at the start of a turn blocks the attack phase until traded.
+	gs = GameState.new(778)
+	gs.setup(3, [], true)
+	var five: Array = []
+	for i in 5:
+		five.append({"terr": "", "design": i % 3})
+	gs.hands[gs.current] = five
+	gs.deploy(Rules.territories_of(gs.owner, gs.current)[0], gs.pool)
+	gs.set_phase(GameState.PHASE_ATTACK)
+	check("five cards must be traded first", gs.phase == GameState.PHASE_DEPLOY)
+	gs.trade()
+	gs.deploy(Rules.territories_of(gs.owner, gs.current)[0], gs.pool)
+	gs.set_phase(GameState.PHASE_ATTACK)
+	check("after the trade the attack opens", gs.phase == GameState.PHASE_ATTACK)
+	check("no trading once the attack starts", not gs.can_trade() or gs.hand().size() < 3)
+
+
+## Dice the attacker chooses, and the armies that follow a capture in.
+func test_attack_choices() -> void:
+	print("\nattack choices")
+	var gs := GameState.new(31337)
+	gs.setup(2, [], true)
+	gs.deploy(Rules.territories_of(gs.owner, gs.current)[0], gs.pool)
+	gs.set_phase(GameState.PHASE_ATTACK)
+	var me := gs.current
+	# Rig a fight: 10 of ours against a single defender, so it falls first roll.
+	var from_id := ""
+	var to_id := ""
+	for id in Rules.territories_of(gs.owner, me):
+		for n in World.neighbours(id):
+			if gs.owner[n] != me:
+				from_id = id
+				to_id = n
+				break
+		if from_id != "":
+			break
+	gs.armies[from_id] = 10
+	gs.armies[to_id] = 1
+	check("cannot roll more dice than allowed", gs.attack(from_id, to_id, 4).is_empty())
+	var info := {}
+	var tries := 0
+	while (info.is_empty() or not info["captured"]) and tries < 50:
+		gs.armies[to_id] = 1
+		gs.armies[from_id] = 10
+		gs.owner[to_id] = 1 - me
+		info = gs.attack(from_id, to_id, 2)
+		tries += 1
+	check("two dice were rolled", (info["atk"] as Array).size() == 2)
+	check("the dice rolled walk in at once", int(gs.armies[to_id]) == 2,
+		"got %d" % int(gs.armies[to_id]))
+	check("a capture waits for the move-in", not gs.pending_occupy.is_empty())
+	check("no attacking until it is settled", gs.attack(from_id, to_id).is_empty())
+	check("move in all but one", gs.occupy(99))
+	check("source keeps exactly one", int(gs.armies[from_id]) == 1)
+	check("target holds the rest", int(gs.armies[to_id]) == 9)
+	gs.set_phase(GameState.PHASE_FORTIFY)
+	check("a capture earns one card", gs.hand().size() == 1, "hand %d" % gs.hand().size())
+
+
 func test_seeding() -> void:
 	print("\ndeterminism")
 	var a := GameState.new(99991)
 	var b := GameState.new(99991)
-	a.setup(4)
-	b.setup(4)
+	a.setup(4, [0], true)
+	b.setup(4, [0], true)
 	check("same seed deals the same board", a.owner == b.owner and a.armies == b.armies)
 	var c := GameState.new(11117)
-	c.setup(4)
+	c.setup(4, [0], true)
 	check("different seed deals differently", c.owner != a.owner)
 
 
@@ -218,7 +385,7 @@ func test_seeding() -> void:
 ## loop actually advances - a rule that quietly refuses every move would show up
 ## here as a stall rather than as a wrong answer somewhere subtle.
 func test_playthrough() -> void:
-	print("\nfull games, six bots")
+	print("\nfull games, six bots, rulebook setup and cards")
 	for seed_v in [11, 22, 33, 44]:
 		var gs := GameState.new(seed_v)
 		gs.setup(6, [])
@@ -248,6 +415,13 @@ func test_playthrough() -> void:
 				if int(gs.armies[id]) < 1:
 					bad.append("%s=%d" % [id, int(gs.armies[id])])
 			check("seed %d no empty territories" % seed_v, bad.is_empty(), str(bad))
+			check("seed %d cards changed hands" % seed_v, gs.sets_traded > 0,
+				"%d sets traded" % gs.sets_traded)
+			# Cards are neither lost nor copied: hands, pile and discards add up.
+			var cards := gs.deck.size() + gs.discard.size()
+			for h in gs.hands:
+				cards += (h as Array).size()
+			check("seed %d all 44 cards accounted for" % seed_v, cards == 44, "got %d" % cards)
 
 
 func _initialize() -> void:
@@ -257,6 +431,9 @@ func _initialize() -> void:
 	test_dice_counts()
 	test_battle_math()
 	test_setup()
+	test_claiming()
+	test_cards()
+	test_attack_choices()
 	test_seeding()
 	test_playthrough()
 	print("\n%d passed, %d failed" % [_passed, _failed])
