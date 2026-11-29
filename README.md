@@ -10,7 +10,7 @@ of 42 territories.
 
 ## Download
 
-Grab `Risico-0.3.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.4.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 
