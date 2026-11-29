@@ -1,50 +1,42 @@
-## The board: polygons, garrisons, and the pan/zoom camera over them.
+## The board: real territory shapes, heavy borders, and an army circle on each.
 ##
-## Everything is painted in a single _draw() rather than as forty-two nodes. The
-## map moves by transforming points on the way out, which keeps one source of
-## truth for the camera and lets the army badges stay a fixed size while the
-## territories under them scale - the behaviour the design specifies.
+## The land is triangulated once into a single mesh coloured by continent, so a
+## pan or a pinch only redraws it under a new transform. Borders, highlights
+## and the army circles are drawn on top each frame; the circles and the lines
+## keep a steady on-screen size whatever the zoom.
 class_name MapView
 extends Control
 
 signal territory_tapped(id: String)
 signal background_tapped
 
-## Zoom limits, matching the design.
-const MIN_SCALE := 0.30
-const MAX_SCALE := 2.60
-
 ## Pointer travel, in pixels, past which a press is a drag and not a tap.
-const TAP_SLOP := 4.0
+const TAP_SLOP := 6.0
+## How far a tap may miss a small island and still count, in screen pixels.
+const TAP_REACH := 22.0
+## Most you can zoom in, relative to filling the screen's height.
+const MAX_ZOOM := 3.5
 
-const BADGE_RADIUS := 10.5
-
-## The player map behind the territories, and where it lands in world space.
-## The rect was fitted by eye so each painted continent sits under its block
-## of territories. The art carries its own ocean, so it is dimmed rather than
-## keyed, to keep the seat colours and garrison badges readable on top.
-const MAP_ART := preload("res://assets/player_map.webp")
-const MAP_ART_RECT := Rect2(39.0, 30.0, 900.0, 568.0)
-## Drawn over the map's cream stock at this strength, it reads like a map
-## printed on newsprint: the continents still show, the territories lead.
-const MAP_ART_TINT := Color(1.0, 1.0, 1.0, 0.42)
+const BORDER_PX := 1.6
+const COAST_PX := 6.0
 
 var state: GameState
 var selected := ""
 var source := ""
-var show_adjacency := false
+var targets: Dictionary = {}     ## territory id -> true: where you may act to
 
-var view_scale := 0.5
+var view_scale := 1.0
 var view_offset := Vector2.ZERO
 
+var _land: ArrayMesh
 var _pressing := false
 var _press_pos := Vector2.ZERO
 var _travel := 0.0
-var _dash_phase := 0.0
 var _rings: Array = []          ## {pos, color, t}
 var _touches := {}              ## finger index -> position, for pinch
 var _pinch_start := 0.0
 var _pinch_scale := 1.0
+var _focus := Vector2.INF       ## map point the view centres on when fitted
 ## Once the player pans or zooms, stop reframing the board out from under them.
 var _user_moved := false
 
@@ -52,8 +44,39 @@ var _user_moved := false
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
+	_land = _build_land()
 	resized.connect(_on_resized)
 	set_process(true)
+
+
+## Every territory's pieces, triangulated once, coloured by continent.
+func _build_land() -> ArrayMesh:
+	var verts := PackedVector2Array()
+	var colors := PackedColorArray()
+	for t in World.all():
+		var col := Palette.continent_color(t["cont"])
+		for poly in (t["polys"] as Array):
+			var p: PackedVector2Array = poly
+			var tris := Geometry2D.triangulate_polygon(p)
+			if tris.is_empty():
+				# A self-touching outline will not triangulate whole; its convex
+				# pieces always will.
+				for piece in Geometry2D.decompose_polygon_in_convex(p):
+					var pt := Geometry2D.triangulate_polygon(piece)
+					for i in pt:
+						verts.append((piece as PackedVector2Array)[i])
+						colors.append(col)
+				continue
+			for i in tris:
+				verts.append(p[i])
+				colors.append(col)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 ## Keep the board framed while the layout is still settling and across window
@@ -74,72 +97,98 @@ func to_world(p: Vector2) -> Vector2:
 	return (p - view_offset) / view_scale
 
 
-func world_bounds() -> Rect2:
-	var r := Rect2()
-	var first := true
-	for t in World.all():
-		for p in (t["poly"] as PackedVector2Array):
-			if first:
-				r = Rect2(p, Vector2.ZERO)
-				first = false
-			else:
-				r = r.expand(p)
-	return r
+## The zoom at which the board exactly fills the view's height.
+func fill_scale() -> float:
+	return size.y / World.board_size().y
 
 
-## Frame the whole board with a little breathing room. Used on launch and by the
-## FIT control, so neither depends on hardcoded offsets that break at other
-## window sizes.
-func fit_view() -> void:
+## The furthest out you may zoom: the whole board in view.
+func min_scale() -> float:
+	var b := World.board_size()
+	return minf(size.x / b.x, size.y / b.y)
+
+
+## Fill the screen top to bottom, centred sideways on `focus` (a map point),
+## as Landrule opens on your own part of the world.
+func fit_view(focus: Vector2 = Vector2.INF) -> void:
 	if size.x < 2.0 or size.y < 2.0:
 		return
-	var b := world_bounds().grow(16.0)
-	var s: float = minf(size.x / b.size.x, size.y / b.size.y)
-	view_scale = clampf(s, MIN_SCALE, MAX_SCALE)
-	view_offset = size * 0.5 - (b.position + b.size * 0.5) * view_scale
+	if focus != Vector2.INF:
+		_focus = focus
+	view_scale = fill_scale()
+	var centre := _focus if _focus != Vector2.INF else World.board_size() * 0.5
+	view_offset = size * 0.5 - centre * view_scale
+	_clamp_view()
 	_user_moved = false
 	queue_redraw()
+
+
+## Keep the board covering the view: no panning off into empty space.
+func _clamp_view() -> void:
+	var b := World.board_size() * view_scale
+	if b.x <= size.x:
+		view_offset.x = (size.x - b.x) * 0.5
+	else:
+		view_offset.x = clampf(view_offset.x, size.x - b.x, 0.0)
+	if b.y <= size.y:
+		view_offset.y = (size.y - b.y) * 0.5
+	else:
+		view_offset.y = clampf(view_offset.y, size.y - b.y, 0.0)
 
 
 func zoom_by(factor: float, anchor: Vector2 = Vector2.INF) -> void:
 	if anchor == Vector2.INF:
 		anchor = size * 0.5
-	var next: float = clampf(view_scale * factor, MIN_SCALE, MAX_SCALE)
-	# Keep the world point under the anchor pinned while the scale changes.
+	_zoom_to(view_scale * factor, anchor)
+
+
+func _zoom_to(target: float, anchor: Vector2) -> void:
+	var next: float = clampf(target, min_scale(), fill_scale() * MAX_ZOOM)
+	# Keep the map point under the anchor pinned while the scale changes.
 	view_offset = anchor - (anchor - view_offset) * (next / view_scale)
 	view_scale = next
+	_clamp_view()
 	_user_moved = true
 	queue_redraw()
-
-
-## Badges hold a near-constant screen size, but shrink a little when the board
-## is zoomed right out so forty-two of them do not merge into one blob.
-func badge_radius() -> float:
-	return clampf(BADGE_RADIUS * view_scale / 0.62, 7.0, 11.5)
 
 
 func ping(world_pos: Vector2, color: Color) -> void:
 	_rings.append({"pos": world_pos, "color": color, "t": 0.0})
 
 
+## The territory under a point on screen: inside its shape, or failing that
+## the nearest army circle within reach, so small islands stay tappable.
 func territory_at(local_pos: Vector2) -> String:
 	var w := to_world(local_pos)
 	for t in World.all():
-		if Geometry2D.is_point_in_polygon(w, t["poly"]):
-			return t["id"]
-	return ""
+		for poly in (t["polys"] as Array):
+			if Geometry2D.is_point_in_polygon(w, poly):
+				return t["id"]
+	var best := ""
+	var best_d := TAP_REACH
+	for t in World.all():
+		var d := to_screen(t["centroid"]).distance_to(local_pos)
+		if d < best_d:
+			best_d = d
+			best = t["id"]
+	return best
 
 
 # --- input -------------------------------------------------------------------
 
 func _gui_input(event: InputEvent) -> void:
+	# On a phone every touch also arrives as an emulated mouse event. Handling
+	# both would count each tap twice, so only real mice go down the mouse path.
+	# (-1 is InputEvent.DEVICE_ID_EMULATION, a name Godot 4.2 does not have yet.)
+	if event is InputEventMouse and event.device == -1:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom_by(1.08, mb.position)
+			zoom_by(1.1, mb.position)
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom_by(0.92, mb.position)
+			zoom_by(0.9, mb.position)
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
@@ -156,9 +205,7 @@ func _gui_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		_travel += mm.relative.length()
 		if _travel > TAP_SLOP:
-			_user_moved = true
-			view_offset += mm.relative
-			queue_redraw()
+			_pan(mm.relative)
 		accept_event()
 
 	elif event is InputEventScreenTouch:
@@ -181,23 +228,23 @@ func _gui_input(event: InputEvent) -> void:
 		var sd := event as InputEventScreenDrag
 		_touches[sd.index] = sd.position
 		if _touches.size() >= 2:
+			# A pinch can never count as a tap once it is over.
+			_travel = INF
 			var spread := _touch_spread()
 			if _pinch_start > 1.0:
-				var target: float = clampf(
-					_pinch_scale * (spread / _pinch_start), MIN_SCALE, MAX_SCALE
-				)
-				var mid := _touch_midpoint()
-				view_offset = mid - (mid - view_offset) * (target / view_scale)
-				view_scale = target
-				_user_moved = true
-				queue_redraw()
+				_zoom_to(_pinch_scale * (spread / _pinch_start), _touch_midpoint())
 		else:
 			_travel += sd.relative.length()
 			if _travel > TAP_SLOP:
-				_user_moved = true
-				view_offset += sd.relative
-				queue_redraw()
+				_pan(sd.relative)
 		accept_event()
+
+
+func _pan(by: Vector2) -> void:
+	_user_moved = true
+	view_offset += by
+	_clamp_view()
+	queue_redraw()
 
 
 func _touch_spread() -> float:
@@ -223,213 +270,106 @@ func _emit_tap(pos: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
-	var dirty := false
-	if source != "" and selected != "":
-		_dash_phase = fmod(_dash_phase + delta * 26.0, 24.0)
-		dirty = true
-	if not _rings.is_empty():
-		for r in _rings:
-			r["t"] += delta
-		_rings = _rings.filter(func(r): return r["t"] < 0.52)
-		dirty = true
-	if dirty:
-		queue_redraw()
+	if _rings.is_empty():
+		return
+	for r in _rings:
+		r["t"] += delta
+	_rings = _rings.filter(func(r): return r["t"] < 0.5)
+	queue_redraw()
 
 
 # --- painting ----------------------------------------------------------------
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Palette.SURFACE)
+	draw_rect(Rect2(Vector2.ZERO, size), Palette.SEA)
 	if state == null:
 		return
-	draw_texture_rect(
-		MAP_ART,
-		Rect2(to_screen(MAP_ART_RECT.position), MAP_ART_RECT.size * view_scale),
-		false, MAP_ART_TINT
-	)
-	_draw_links()
-	_draw_territories()
-	_draw_arrow()
-	_draw_rings()
-	_draw_labels()
-	_draw_badges()
+	var px := 1.0 / view_scale   ## one screen pixel, in map units
 
-
-func _highlights() -> Dictionary:
-	## Neighbours of the mustered territory that are legal to act on.
-	var out := {}
-	if source == "":
-		return out
-	var seat: int = state.current
-	for n in World.neighbours(source):
-		if state.phase == GameState.PHASE_ATTACK and state.owner[n] != seat:
-			out[n] = true
-		elif state.phase == GameState.PHASE_FORTIFY and state.owner[n] == seat:
-			out[n] = true
-	return out
-
-
-func _draw_links() -> void:
-	if show_adjacency:
-		var seen := {}
-		for a in World.ADJACENCY:
-			for b in World.ADJACENCY[a]:
-				var key: String = a + "|" + b if a < b else b + "|" + a
-				if seen.has(key):
-					continue
-				seen[key] = true
-				draw_line(
-					to_screen(World.centroid(a)), to_screen(World.centroid(b)),
-					Palette.with_alpha(Palette.INK, 0.3), 1.0
-				)
-	if source != "":
-		for n in World.neighbours(source):
-			_dashed(
-				to_screen(World.centroid(source)), to_screen(World.centroid(n)),
-				Palette.with_alpha(Palette.INK, 0.55), 1.2, 2.0, 5.0, 0.0
-			)
-
-
-func _draw_territories() -> void:
-	var hi := _highlights()
-	var seat: int = state.current
+	draw_set_transform(view_offset, 0.0, Vector2(view_scale, view_scale))
+	_draw_routes(px)
+	# A soft blue halo round every coast, then the land on top of it.
 	for t in World.all():
-		var id: String = t["id"]
-		var owner_seat: int = state.owner[id]
-		var pts := PackedVector2Array()
-		for p in (t["poly"] as PackedVector2Array):
-			pts.append(to_screen(p))
+		for poly in (t["polys"] as Array):
+			_outline(poly, Palette.COAST, COAST_PX * px)
+	draw_mesh(_land, null)
+	for t in World.all():
+		for poly in (t["polys"] as Array):
+			_outline(poly, Palette.BORDER_INK, BORDER_PX * px)
+	_draw_highlights(px)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-		var is_sel := id == selected
-		var is_src := id == source
-		var is_hi: bool = hi.has(id)
-		var deployable: bool = (
-			(state.pool > 0 and owner_seat == seat
-				and (state.phase == GameState.PHASE_DEPLOY or state.phase == GameState.PHASE_ATTACK))
-			or (state.phase == GameState.PHASE_CLAIM and owner_seat == GameState.UNCLAIMED)
-			or (state.phase == GameState.PHASE_PLACE and owner_seat == seat)
-		)
-
-		# Solid print blocks with paper-coloured gutters, as in the design. An
-		# empty territory during setup is a pale tan block.
-		var fill: Color
-		if owner_seat == GameState.UNCLAIMED:
-			fill = Palette.with_alpha(Palette.UNCLAIMED, 0.85 if deployable else 0.55)
-		elif deployable or is_sel or is_src or is_hi:
-			fill = Palette.seat_fill(owner_seat)
-		else:
-			fill = Palette.seat_dim(owner_seat)
-
-		# Gutters are paper; whatever you are acting on is outlined in ink, and
-		# a legal target in rust.
-		var stroke: Color = Palette.BG
-		var width := 2.0
-		if is_src:
-			stroke = Palette.INK
-			width = 3.2
-		elif is_sel:
-			stroke = Palette.INK
-			width = 2.6
-		elif is_hi:
-			stroke = Palette.ACCENT
-			width = 2.6
-
-		draw_colored_polygon(pts, fill)
-		var ring := pts.duplicate()
-		ring.append(pts[0])
-		draw_polyline(ring, stroke, width, true)
+	_draw_rings()
+	_draw_armies()
 
 
-func _draw_arrow() -> void:
-	if source == "" or selected == "" or selected == source:
-		return
-	if not World.are_adjacent(source, selected):
-		return
-	# The design's line of attack: a solid ink stroke with an open arrowhead.
-	var a := to_screen(World.centroid(source))
-	var b := to_screen(World.centroid(selected))
-	if a.distance_to(b) < 4.0:
-		return
-	_dashed(a, b, Palette.INK, 2.6, 9.0, 4.0, _dash_phase)
-	var dir := (b - a).normalized()
-	var tip := b - dir * 12.0
-	var side := Vector2(-dir.y, dir.x) * 6.0
-	draw_polyline(
-		PackedVector2Array([tip - dir * 9.0 + side, tip, tip - dir * 9.0 - side]),
-		Palette.INK, 2.6, true
-	)
+func _outline(poly: PackedVector2Array, color: Color, width: float) -> void:
+	var ring := poly.duplicate()
+	ring.append(poly[0])
+	draw_polyline(ring, color, width, true)
+
+
+## The dotted lines that join territories across the sea.
+func _draw_routes(px: float) -> void:
+	for r in World.sea_routes():
+		_dotted(r[0], r[1], Palette.ROUTE, 1.6 * px, 3.0 * px, 4.0 * px)
+
+
+## The territory you act from in white, where you may act to in yellow, and a
+## territory you are just looking at in white too.
+func _draw_highlights(px: float) -> void:
+	for id in targets:
+		for poly in World.polygons(id):
+			_outline(poly, Palette.TARGET, 4.0 * px)
+	for id in [selected, source]:
+		if id == "":
+			continue
+		for poly in World.polygons(id):
+			_outline(poly, Palette.HILITE, 4.5 * px)
+			_outline(poly, Palette.BORDER_INK, 1.4 * px)
 
 
 func _draw_rings() -> void:
 	for r in _rings:
-		var k: float = clampf(r["t"] / 0.52, 0.0, 1.0)
-		var radius: float = lerpf(11.0, 36.0, k)
+		var k: float = clampf(r["t"] / 0.5, 0.0, 1.0)
 		var col: Color = r["color"]
-		draw_arc(
-			to_screen(r["pos"]), radius, 0.0, TAU, 32,
-			Color(col.r, col.g, col.b, (1.0 - k) * 0.8), 2.0, true
-		)
+		draw_arc(to_screen(r["pos"]), lerpf(14.0, 40.0, k), 0.0, TAU, 32,
+			Color(col.r, col.g, col.b, (1.0 - k)), 3.0, true)
 
 
-## Continent names in italic serif, the way the design captions its regions.
-func _draw_labels() -> void:
-	var f := Kit.font("italic")
-	for l in World.LABELS:
-		var p := to_screen(Vector2(float(l["x"]), float(l["y"])))
-		if p.x < -80.0 or p.x > size.x + 80.0 or p.y < -20.0 or p.y > size.y + 20.0:
-			continue
-		var text: String = (l["text"] as String).capitalize()
-		var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-		draw_string(
-			f, p - Vector2(w * 0.5, -4.0), text,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Palette.LABEL_INK
-		)
+## The army markers: a circle in the owner's colour, a dark ring, the count.
+## They hold one size on screen, growing a little as you zoom in.
+func army_radius() -> float:
+	return clampf(13.0 * sqrt(view_scale / maxf(fill_scale(), 0.01)) + 2.0, 12.0, 24.0)
 
 
-## Garrison counts. Deliberately drawn at a fixed pixel size so they stay
-## readable at every zoom level, exactly as the design keeps them at 21px.
-func _draw_badges() -> void:
-	# The design sets troop counts straight onto the colour in bold serif, with
-	# the one you are acting from set larger and heavier.
-	var r := badge_radius()
-	var base := int(round(clampf(r * 1.45, 12.0, 17.0)))
+func _draw_armies() -> void:
+	var r := army_radius()
+	var f := Kit.font("bold")
+	var pt := int(round(r * 1.05))
 	for t in World.all():
 		var id: String = t["id"]
-		var c := to_screen(t["centroid"])
-		if c.x < -20.0 or c.x > size.x + 20.0 or c.y < -20.0 or c.y > size.y + 20.0:
-			continue
 		var seat: int = state.owner[id]
-		# Nothing to count on an empty territory during the claiming round.
 		if seat == GameState.UNCLAIMED:
 			continue
-		var lead := id == source or id == selected
-		var f := Kit.font("display" if lead else "serif")
-		var pt := base + (5 if lead else 0)
+		var c := to_screen(t["centroid"])
+		if c.x < -r or c.x > size.x + r or c.y < -r or c.y > size.y + r:
+			continue
+		draw_circle(c, r, Palette.seat_color(seat))
+		draw_arc(c, r, 0.0, TAU, 36, Palette.BORDER_INK, 2.6, true)
 		var text := str(int(state.armies[id]))
-		var m := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pt)
-		var at := c + Vector2(-m.x * 0.5, pt * 0.36)
-		# A thin keyline in the seat's own colour keeps a count legible where
-		# it overhangs the gutter or the map underneath.
-		draw_string_outline(
-			f, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pt, 4,
-			Palette.seat_color(seat).darkened(0.1)
-		)
-		draw_string(f, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pt, Palette.on_seat(seat))
+		var size_pt := pt if text.length() < 3 else int(pt * 0.8)
+		var m := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt)
+		draw_string(f, c + Vector2(-m.x * 0.5, size_pt * 0.36), text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt, Palette.TEXT)
 
 
-func _dashed(
-	from: Vector2, to: Vector2, color: Color, width: float,
-	dash: float, gap: float, phase: float
-) -> void:
+func _dotted(from: Vector2, to: Vector2, color: Color, width: float, dash: float, gap: float) -> void:
 	var span := from.distance_to(to)
-	if span < 0.5:
+	if span < 0.001:
 		return
 	var dir := (to - from) / span
-	var step := dash + gap
-	var pos := -fmod(phase, step)
+	var pos := 0.0
 	while pos < span:
-		var a: float = maxf(pos, 0.0)
-		var b: float = minf(pos + dash, span)
-		if b > a:
-			draw_line(from + dir * a, from + dir * b, color, width, true)
-		pos += step
+		draw_line(from + dir * pos, from + dir * minf(pos + dash, span), color, width)
+		pos += dash + gap

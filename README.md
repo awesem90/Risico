@@ -3,14 +3,16 @@
 A Risk-alike strategy game for Android phones, built in Godot 4.2. Play against five bots on a world map
 of 42 territories.
 
-* Classic World Domination rules from the Parker Brothers rulebook: claim the board in turn,
-  deploy, attack (you choose 1-3 dice) and fortify, with Risk cards traded in sets
-* 2-6 seats, heuristic bots, continent bonuses, win detection
-* Pan and pinch-zoom board over the player map
+* Simple to play, Landrule-style: the board is dealt and armies placed automatically, then you tap
+  your territories to place armies, attack and fortify
+* Classic World Domination rules from the Parker Brothers rulebook: reinforcements, continent
+  bonuses, dice combat, Risk cards traded in sets
+* Real territory shapes filling the whole screen; pan sideways and pinch to zoom
+* 2-6 seats, heuristic bots, win detection
 
 ## Download
 
-Grab `Risico-0.4.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.5.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 
@@ -24,3 +26,21 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 This runs the rules tests first and stops if any fail, then writes `build\Risico.exe` (Windows) and
 `build\Risico.apk` (Android).
+
+The board shapes in `game/data/board.json` are generated from the SVG by
+`game/dev/import_map.gd`:
+
+```powershell
+godot --headless --path game --script res://dev/import_map.gd -- Risk_board.svg
+```
+
+## Credits
+
+The map is adapted from ["Risk board.svg"](https://commons.wikimedia.org/wiki/File:Risk_board.svg)
+by Gr0gmint, licensed [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Changes: the
+territory outlines were flattened to polygons, cleaned up, and given army positions.
+`game/data/board.json` is shared under the same licence.
+
+Interface font: Libre Franklin, SIL Open Font License (`game/fonts/OFL-LibreFranklin.txt`).
+
+Not affiliated with or endorsed by Hasbro; Risk is their trademark.

@@ -1,10 +1,13 @@
-## The map: 42 territories, their geometry, and who borders whom.
+## The map: 42 territories, their shapes, and who borders whom.
 ##
-## Transcribed verbatim from the Claude Design source (Dominion.dc.html) so the
-## board matches the artwork exactly. Polygon points are in the design's own SVG
-## space (roughly 0..970 x 45..570); the map view applies pan/zoom on top.
+## Shapes come from data/board.json, built by dev/import_map.gd from "Risk
+## board.svg" by Gr0gmint (Wikimedia Commons, CC BY-SA 3.0). Coordinates are
+## that SVG's own (about 750 x 519); the map view applies pan and zoom on top.
+## Names, continents and borders are the classic board's.
 class_name World
 extends RefCounted
+
+const BOARD := "res://data/board.json"
 
 const CONTINENTS := {
 	"NA": {"name": "North America", "bonus": 5},
@@ -15,50 +18,50 @@ const CONTINENTS := {
 	"OC": {"name": "Oceania", "bonus": 2},
 }
 
-## id, display name, continent, polygon points
+## id, display name, continent
 const RAW := [
-	["alaska", "Alaska", "NA", "45,95 110,80 125,120 95,150 45,140"],
-	["nwt", "Northwest Territory", "NA", "128,88 218,78 232,128 132,142"],
-	["greenland", "Greenland", "NA", "250,55 330,45 345,110 275,135 245,100"],
-	["alberta", "Alberta", "NA", "132,148 200,140 205,190 135,195"],
-	["ontario", "Ontario", "NA", "208,138 272,140 272,192 210,192"],
-	["quebec", "Quebec", "NA", "278,140 340,150 330,200 278,192"],
-	["wus", "Western US", "NA", "130,200 200,198 198,258 128,252"],
-	["eus", "Eastern US", "NA", "204,198 272,196 268,262 202,258"],
-	["camerica", "Central America", "NA", "170,268 240,265 230,320 185,315"],
-	["venezuela", "Venezuela", "SA", "232,330 300,335 295,380 235,378"],
-	["brazil", "Brazil", "SA", "302,338 372,358 358,468 298,452"],
-	["peru", "Peru", "SA", "232,385 295,385 292,462 240,455"],
-	["argentina", "Argentina", "SA", "250,468 320,472 300,570 262,555"],
-	["iceland", "Iceland", "EU", "398,120 438,112 442,150 400,155"],
-	["gb", "Great Britain", "EU", "400,180 442,178 440,232 400,228"],
-	["scandinavia", "Scandinavia", "EU", "470,70 530,60 540,130 478,140"],
-	["neurope", "Northern Europe", "EU", "455,150 525,145 528,205 458,205"],
-	["ukraine", "Ukraine", "EU", "535,120 625,110 632,215 535,210"],
-	["weurope", "Western Europe", "EU", "400,240 455,238 452,300 405,295"],
-	["seurope", "Southern Europe", "EU", "462,212 528,212 525,268 460,265"],
-	["nafrica", "North Africa", "AF", "432,305 540,300 545,395 440,390"],
-	["egypt", "Egypt", "AF", "548,300 605,305 600,360 548,355"],
-	["eafrica", "East Africa", "AF", "552,365 615,368 608,470 550,462"],
-	["congo", "Congo", "AF", "462,398 545,398 545,470 468,468"],
-	["safrica", "South Africa", "AF", "472,478 545,478 535,565 485,560"],
-	["madagascar", "Madagascar", "AF", "622,478 655,485 648,548 618,540"],
-	["ural", "Ural", "AS", "640,105 700,100 705,190 642,190"],
-	["siberia", "Siberia", "AS", "710,90 775,85 778,200 710,198"],
-	["yakutsk", "Yakutsk", "AS", "785,75 855,80 852,145 788,145"],
-	["kamchatka", "Kamchatka", "AS", "862,80 925,88 920,190 868,185"],
-	["irkutsk", "Irkutsk", "AS", "785,152 852,152 852,215 788,212"],
-	["mongolia", "Mongolia", "AS", "790,222 858,222 858,285 792,282"],
-	["japan", "Japan", "AS", "900,215 940,225 932,290 898,280"],
-	["afghanistan", "Afghanistan", "AS", "645,200 715,198 718,268 648,265"],
-	["china", "China", "AS", "725,205 800,208 795,300 728,295"],
-	["meast", "Middle East", "AS", "610,278 678,275 680,345 612,342"],
-	["india", "India", "AS", "702,282 772,305 752,392 700,362"],
-	["siam", "Siam", "AS", "780,310 840,315 832,382 782,375"],
-	["indonesia", "Indonesia", "OC", "790,400 862,405 858,462 792,455"],
-	["newguinea", "New Guinea", "OC", "878,412 935,420 928,468 875,458"],
-	["waustralia", "Western Australia", "OC", "838,478 898,482 890,565 842,558"],
-	["eaustralia", "Eastern Australia", "OC", "905,478 962,485 955,568 902,560"],
+	["alaska", "Alaska", "NA"],
+	["nwt", "Northwest Territory", "NA"],
+	["greenland", "Greenland", "NA"],
+	["alberta", "Alberta", "NA"],
+	["ontario", "Ontario", "NA"],
+	["quebec", "Quebec", "NA"],
+	["wus", "Western US", "NA"],
+	["eus", "Eastern US", "NA"],
+	["camerica", "Central America", "NA"],
+	["venezuela", "Venezuela", "SA"],
+	["brazil", "Brazil", "SA"],
+	["peru", "Peru", "SA"],
+	["argentina", "Argentina", "SA"],
+	["iceland", "Iceland", "EU"],
+	["gb", "Great Britain", "EU"],
+	["scandinavia", "Scandinavia", "EU"],
+	["neurope", "Northern Europe", "EU"],
+	["ukraine", "Ukraine", "EU"],
+	["weurope", "Western Europe", "EU"],
+	["seurope", "Southern Europe", "EU"],
+	["nafrica", "North Africa", "AF"],
+	["egypt", "Egypt", "AF"],
+	["eafrica", "East Africa", "AF"],
+	["congo", "Congo", "AF"],
+	["safrica", "South Africa", "AF"],
+	["madagascar", "Madagascar", "AF"],
+	["ural", "Ural", "AS"],
+	["siberia", "Siberia", "AS"],
+	["yakutsk", "Yakutsk", "AS"],
+	["kamchatka", "Kamchatka", "AS"],
+	["irkutsk", "Irkutsk", "AS"],
+	["mongolia", "Mongolia", "AS"],
+	["japan", "Japan", "AS"],
+	["afghanistan", "Afghanistan", "AS"],
+	["china", "China", "AS"],
+	["meast", "Middle East", "AS"],
+	["india", "India", "AS"],
+	["siam", "Siam", "AS"],
+	["indonesia", "Indonesia", "OC"],
+	["newguinea", "New Guinea", "OC"],
+	["waustralia", "Western Australia", "OC"],
+	["eaustralia", "Eastern Australia", "OC"],
 ]
 
 const ADJACENCY := {
@@ -106,37 +109,41 @@ const ADJACENCY := {
 	"eaustralia": ["waustralia", "newguinea"],
 }
 
-## Continent name plates, positioned in design space.
-const LABELS := [
-	{"text": "NORTH AMERICA", "x": 190.0, "y": 35.0},
-	{"text": "SOUTH AMERICA", "x": 300.0, "y": 600.0},
-	{"text": "EUROPE", "x": 512.0, "y": 45.0},
-	{"text": "AFRICA", "x": 520.0, "y": 595.0},
-	{"text": "ASIA", "x": 800.0, "y": 48.0},
-	{"text": "OCEANIA", "x": 900.0, "y": 598.0},
-]
-
 static var _terr: Array = []
 static var _by_id: Dictionary = {}
 static var _ids: PackedStringArray = PackedStringArray()
+static var _flights: Array = []
+static var _size := Vector2(750, 519)
 
 
 static func _build() -> void:
+	var text := FileAccess.get_file_as_string(BOARD)
+	var data: Dictionary = JSON.parse_string(text) if text != "" else {}
+	var shapes: Dictionary = data.get("territories", {})
+	if data.has("size"):
+		_size = Vector2(float(data["size"][0]), float(data["size"][1]))
+	for f in data.get("flights", []):
+		_flights.append([Vector2(f[0], f[1]), Vector2(f[2], f[3])])
+
 	for row in RAW:
-		var poly := PackedVector2Array()
-		var sum := Vector2.ZERO
-		for pair in (row[3] as String).split(" ", false):
-			var xy: PackedStringArray = pair.split(",")
-			var p := Vector2(float(xy[0]), float(xy[1]))
-			poly.append(p)
-			sum += p
+		var shape: Dictionary = shapes.get(row[0], {})
+		var polys: Array = []
+		var biggest := PackedVector2Array()
+		for flat in shape.get("polys", []):
+			var poly := PackedVector2Array()
+			for i in range(0, (flat as Array).size() - 1, 2):
+				poly.append(Vector2(flat[i], flat[i + 1]))
+			polys.append(poly)
+			if poly.size() > biggest.size():
+				biggest = poly
+		var anchor: Array = shape.get("anchor", [0, 0])
 		var t := {
 			"id": row[0],
 			"name": row[1],
 			"cont": row[2],
-			"poly": poly,
-			# Mean of the vertices, matching the centroid() in the design source.
-			"centroid": sum / float(poly.size()),
+			"polys": polys,
+			"poly": biggest,
+			"centroid": Vector2(float(anchor[0]), float(anchor[1])),
 		}
 		_terr.append(t)
 		_by_id[row[0]] = t
@@ -167,12 +174,26 @@ static func terr_name(id: String) -> String:
 	return get_terr(id)["name"]
 
 
+## Where the army circle sits: well inside the territory's largest piece.
 static func centroid(id: String) -> Vector2:
 	return get_terr(id)["centroid"]
 
 
-static func polygon(id: String) -> PackedVector2Array:
-	return get_terr(id)["poly"]
+## Every piece of a territory (islands make several).
+static func polygons(id: String) -> Array:
+	return get_terr(id)["polys"]
+
+
+## The dotted sea routes, as [from, to] pairs.
+static func sea_routes() -> Array:
+	_ensure()
+	return _flights
+
+
+## The board's extent in map units.
+static func board_size() -> Vector2:
+	_ensure()
+	return _size
 
 
 static func neighbours(id: String) -> Array:

@@ -83,10 +83,22 @@ func test_world() -> void:
 		check("%s has %d" % [code, counts[code]], got == counts[code], "got %d" % got)
 	check("continents cover the board", total == 42, "got %d" % total)
 
+	var bad_shape: Array = []
+	var stray: Array = []
 	for t in World.all():
 		if (t["poly"] as PackedVector2Array).size() < 3:
-			check("%s is a polygon" % t["id"], false)
-	check("all polygons have 3+ points", true)
+			bad_shape.append(t["id"])
+		# The army circle has to sit on the territory it counts, not in the sea.
+		var inside := false
+		for poly in (t["polys"] as Array):
+			if Geometry2D.is_point_in_polygon(t["centroid"], poly):
+				inside = true
+		if not inside:
+			stray.append(t["id"])
+	check("every territory has a shape from the board", bad_shape.is_empty(), str(bad_shape))
+	check("every army circle sits inside its territory", stray.is_empty(), str(stray))
+	check("sea routes loaded", World.sea_routes().size() > 10,
+		"got %d" % World.sea_routes().size())
 
 
 # --- rules -------------------------------------------------------------------
@@ -424,8 +436,18 @@ func test_playthrough() -> void:
 			check("seed %d all 44 cards accounted for" % seed_v, cards == 44, "got %d" % cards)
 
 
+## The screen scripts are not exercised by the rules checks, so compile them
+## here: a typo in one would otherwise only show as a blank screen on a phone.
+func test_scripts_compile() -> void:
+	print("\nscripts")
+	for path in ["res://main.gd", "res://ui/map_view.gd", "res://ui/kit.gd"]:
+		var s: GDScript = load(path)
+		check("%s compiles" % path.get_file(), s != null and s.can_instantiate())
+
+
 func _initialize() -> void:
 	print("Risico - data and rules checks")
+	test_scripts_compile()
 	test_world()
 	test_reinforcements()
 	test_dice_counts()
