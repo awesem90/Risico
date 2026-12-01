@@ -12,12 +12,13 @@ of 42 territories.
 * Online play with up to six friends: New Game → Online with friends gives a five-letter code,
   friends tap Join Game and type it, bots fill the empty seats. Runs on Supabase (see below)
 * Settings: opponents, bot speed, the card values
-* Real territory shapes filling the whole screen; pan sideways and pinch to zoom
+* A classic board-game look: parchment, muted continents, brass-rimmed army tokens; real
+  territory shapes filling the whole screen; pan sideways and pinch to zoom
 * 2-6 seats, heuristic bots, win detection
 
 ## Download
 
-Grab `Risico-0.7.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.8.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 
@@ -46,7 +47,8 @@ by Gr0gmint, licensed [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/
 territory outlines were flattened to polygons, cleaned up, and given army positions.
 `game/data/board.json` is shared under the same licence.
 
-Interface font: Libre Franklin, SIL Open Font License (`game/fonts/OFL-LibreFranklin.txt`).
+Fonts: Playfair Display and Libre Franklin, both under the SIL Open Font License
+(`game/fonts/OFL-*.txt`).
 
 Not affiliated with or endorsed by Hasbro; Risk is their trademark.
 

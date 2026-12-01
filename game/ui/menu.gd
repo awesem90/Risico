@@ -63,7 +63,7 @@ func _button(text: String, action: Callable, on: bool = false) -> Button:
 
 
 func _title(text: String, size: int = 30) -> Label:
-	var l := Kit.label(text, size, Palette.TEXT, "bold")
+	var l := Kit.label(text, size, Palette.TEXT, "serif_bold")
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(l)
 	return l
@@ -127,7 +127,17 @@ func show_main() -> void:
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.custom_minimum_size = Vector2(0, 120)
-	column.add_child(icon)
+	var frame := PanelContainer.new()
+	var fsb := Kit.flat(Color.WHITE, 4)
+	fsb.border_color = Palette.BORDER_INK
+	fsb.set_border_width_all(2)
+	fsb.border_width_bottom = 4
+	fsb.set_content_margin_all(2)
+	frame.add_theme_stylebox_override("panel", fsb)
+	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon.custom_minimum_size = Vector2(116, 116)
+	frame.add_child(icon)
+	column.add_child(frame)
 	_title("Risico", 46)
 	_gap(18)
 	if can_resume:
@@ -207,7 +217,7 @@ func show_lobby(players: Array = []) -> void:
 	var page := _page
 	_text("Game code", 15)
 	var code := _title(online.code, 52)
-	code.add_theme_font_override("font", Kit.font("bold"))
+	code.add_theme_font_override("font", Kit.font("serif_black"))
 	_text("Share this code with your friends." if online.is_host
 		else "Waiting for the host to start…", 15)
 	_gap(4)
@@ -221,13 +231,13 @@ func show_lobby(players: Array = []) -> void:
 		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(dot)
 		var you := " (you)" if seat == online.my_seat else ""
-		row.add_child(Kit.label(str(p["name"]) + you, 19, Palette.TEXT, "medium"))
+		row.add_child(Kit.label(str(p["name"]) + you, 20, Palette.TEXT, "serif_bold"))
 		column.add_child(row)
 
 	if online.is_host:
 		var free := 6 - players.size()
 		_bots = clampi(_bots, 0, free)
-		column.add_child(Kit.label("Bots", 16, Palette.TEXT, "semibold"))
+		column.add_child(Kit.label("Bots", 18, Palette.TEXT, "serif_bold"))
 		var row := Kit.hbox(6)
 		for n in free + 1:
 			var pick: int = n
@@ -326,7 +336,7 @@ func show_settings() -> void:
 
 
 func _section(text: String) -> void:
-	var l := Kit.label(text, 16, Palette.TEXT, "semibold")
+	var l := Kit.label(text, 18, Palette.TEXT, "serif_bold")
 	column.add_child(l)
 
 
@@ -341,7 +351,7 @@ func _card_table() -> Control:
 	var table := Control.new()
 	table.custom_minimum_size = Vector2(300, rows.size() * 44)
 	table.draw.connect(func():
-		var f := Kit.font("bold")
+		var f := Kit.font("serif_bold")
 		for r in rows.size():
 			var y := r * 44.0
 			var shapes: Array = rows[r][0]

@@ -163,22 +163,24 @@ func _build() -> void:
 	sb.content_margin_left = 10
 	sb.content_margin_right = 10
 	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_bottom = 12
+	sb.border_color = Palette.BAR_EDGE
+	sb.border_width_bottom = 2
 	bar.add_theme_stylebox_override("panel", sb)
 	var col := Kit.vbox(4)
 	var top := Kit.hbox(8)
-	status = Kit.label("", 17, Palette.BAR_TEXT, "medium")
+	status = Kit.label("", 20, Palette.BAR_TEXT, "serif_bold")
 	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(status)
 	var menu_button := Kit.chip("Menu")
 	menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
-	menu_button.custom_minimum_size = Vector2(72, 32)
-	menu_button.add_theme_font_size_override("font_size", 14)
+	menu_button.custom_minimum_size = Vector2(80, 36)
+	menu_button.add_theme_font_size_override("font_size", 16)
 	menu_button.pressed.connect(_open_menu)
 	top.add_child(menu_button)
 	col.add_child(top)
-	detail = Kit.label("", 13, Palette.BAR_MUTED)
+	detail = Kit.label("", 15, Palette.BAR_MUTED, "serif")
 	detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(detail)
 	col.add_child(_gap(4))
@@ -574,8 +576,11 @@ func _draw_legend_cell(cell: Control, seat: int) -> void:
 	var col := Palette.seat_color(seat)
 	if not alive:
 		col = Palette.with_alpha(col, 0.3)
+	# A small raised tile: shadow, colour, a lighter top edge, an ink outline.
+	cell.draw_rect(Rect2(box.position + Vector2(0, 2), box.size), Palette.SHADOW)
 	cell.draw_rect(box, col)
-	cell.draw_rect(box, Palette.BORDER_INK, false, 2.0)
+	cell.draw_rect(Rect2(box.position, Vector2(box.size.x, 3)), col.lightened(0.25))
+	cell.draw_rect(box, Palette.BORDER_INK, false, 1.5)
 	if seat == gs.current and gs.winner_seat == -1:
 		cell.draw_colored_polygon(
 			PackedVector2Array([Vector2(8, 0), Vector2(22, 0), Vector2(15, 8)]), Palette.BORDER_INK
@@ -585,11 +590,11 @@ func _draw_legend_cell(cell: Control, seat: int) -> void:
 	var cards: int = gs.hands[seat].size()
 	if cards > 0 and alive:
 		# Card counts are public at the table.
-		var f := Kit.font("bold")
+		var f := Kit.font("serif_black")
 		var t := str(cards)
-		var m := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
-		cell.draw_string(f, box.get_center() + Vector2(-m.x * 0.5, 4.5), t,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Palette.TEXT)
+		var m := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		cell.draw_string(f, box.get_center() + Vector2(-m.x * 0.5, 5.0), t,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Palette.text_on(col))
 
 
 ## Your cards as small white cards, right-aligned and overlapping when there
@@ -854,7 +859,7 @@ func _show_victory(seat: int) -> void:
 	var col := Kit.vbox(10)
 	var you: bool = seat == me
 	var who := Kit.label("You won!" if you else "%s won" % gs.seat_name(seat), 26,
-		Palette.TEXT, "bold")
+		Palette.TEXT, "serif_bold")
 	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(who)
 	var sub := Kit.label("All 42 territories, after %d turns." % gs.turn_number, 15,

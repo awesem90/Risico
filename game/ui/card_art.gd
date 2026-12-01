@@ -3,8 +3,8 @@
 class_name CardArt
 extends RefCounted
 
-const SHAPE_COLORS := [Color("#4C8EDB"), Color("#E8506E"), Color("#F2B705")]
-const CARD_BG := Color("#FFFFFF")
+const SHAPE_COLORS := [Color("#3D6DB3"), Color("#C2434F"), Color("#DDA62A")]
+const CARD_BG := Color("#FBF6EA")
 
 
 static func shape_points(shape: int, c: Vector2, r: float) -> PackedVector2Array:

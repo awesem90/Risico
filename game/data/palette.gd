@@ -1,50 +1,56 @@
-## Colours, in the plain look of Landrule: a light sea, flat continent fills,
-## heavy dark borders, and bright player colours on round army markers.
+## Colours for the board-game look: warm parchment, muted continent fills, dark
+## ink borders and brass-rimmed army tokens. Kept flat and high in contrast so
+## everything stays easy to read on a phone.
 class_name Palette
 extends RefCounted
 
 # --- map ---------------------------------------------------------------------
-const SEA := Color("#DDF9FC")
-const COAST := Color("#9CC9F2")        ## the soft blue halo round the land
-const BORDER_INK := Color("#2A2A2A")   ## territory borders and marker outlines
-const ROUTE := Color("#2A2A2A")        ## dotted sea routes
+const SEA := Color("#EEE3C8")          ## parchment
+const COAST := Color("#B7AE9A")        ## the soft grey halo round the land
+const BORDER_INK := Color("#2B2520")   ## territory borders and marker outlines
+const ROUTE := Color("#3A322B")        ## dotted sea routes
 
 ## One flat fill per continent, as on the board.
 const CONTINENT := {
-	"NA": Color("#E9E77B"),
-	"SA": Color("#E99379"),
-	"EU": Color("#9FC2EA"),
-	"AF": Color("#F0B866"),
-	"AS": Color("#AEDB8D"),
-	"OC": Color("#CDA6DE"),
+	"NA": Color("#DCC46E"),
+	"SA": Color("#CC7F62"),
+	"EU": Color("#93AACB"),
+	"AF": Color("#DDA05A"),
+	"AS": Color("#A3B886"),
+	"OC": Color("#B39CC2"),
 }
 
 # --- chrome ------------------------------------------------------------------
-const BAR := Color("#2F2F2F")          ## the top bar
-const BAR_TEXT := Color("#FFFFFF")
-const BAR_MUTED := Color("#BDBDBD")
-const CHIP := Color("#BEE1F5")         ## a choice you can make
-const CHIP_ON := Color("#5BB4E6")      ## the choice that is set
-const CHIP_OFF := Color("#5C5C5C")     ## nothing to choose here
-const CHIP_TEXT := Color("#1E1E1E")
-const PANEL := Color("#FFFFFF")
-const TEXT := Color("#1E1E1E")
-const TEXT_MUTED := Color("#555555")
+const BAR := Color("#2A2622")          ## the top bar, dark warm leather
+const BAR_EDGE := Color("#9C8152")     ## brass line under the bar and round chips
+const BAR_TEXT := Color("#F3E9D2")
+const BAR_MUTED := Color("#CBBD9F")
+const CHIP := Color("#E9DDC1")         ## a choice you can make
+const CHIP_ON := Color("#CDA75E")      ## the choice that is set
+const CHIP_OFF := Color("#4A443D")     ## nothing to choose here
+const CHIP_TEXT := Color("#2B2520")
+const CHIP_OFF_TEXT := Color("#B9AD95")
+const PANEL := Color("#F7F0DF")
+const TEXT := Color("#2B2520")
+const TEXT_MUTED := Color("#5E5449")
+const RIM := Color("#B8975A")          ## brass ring round army tokens
+const SHADOW := Color(0, 0, 0, 0.28)
 const HILITE := Color("#FFFFFF")       ## the territory you act from
 const TARGET := Color("#FFD43B")       ## where you may act to
 
-## Six seats. Bright, clearly different colours; seat 0 (you) is green.
+## Six seats, clearly different from each other and from the continents;
+## seat 0 (you) is green.
 const SEATS := [
-	{"name": "Rook", "color": Color("#62BA6C")},
-	{"name": "Vespa", "color": Color("#E8506E")},
-	{"name": "Marlowe", "color": Color("#4C8EDB")},
-	{"name": "Quill", "color": Color("#F39235")},
-	{"name": "Sable", "color": Color("#9D6FD6")},
-	{"name": "Wren", "color": Color("#F2F2F2")},
+	{"name": "Rook", "color": Color("#4F9A5C")},
+	{"name": "Vespa", "color": Color("#C2434F")},
+	{"name": "Marlowe", "color": Color("#3D6DB3")},
+	{"name": "Quill", "color": Color("#E17A2C")},
+	{"name": "Sable", "color": Color("#8659B3")},
+	{"name": "Wren", "color": Color("#EEE8DA")},
 ]
 
 ## Territories nobody holds (only while a board is being set up).
-const UNCLAIMED := Color("#BDBDBD")
+const UNCLAIMED := Color("#B5AC9C")
 
 
 static func seat_color(seat: int) -> Color:
@@ -63,3 +69,8 @@ static func continent_color(code: String) -> Color:
 
 static func with_alpha(c: Color, a: float) -> Color:
 	return Color(c.r, c.g, c.b, a)
+
+
+## Ink for a number on a token of this colour: cream on dark ones, dark on light.
+static func text_on(c: Color) -> Color:
+	return Color("#2B2520") if c.get_luminance() > 0.55 else Color("#FBF6EA")

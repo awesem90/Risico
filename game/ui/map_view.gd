@@ -288,7 +288,7 @@ func _draw() -> void:
 
 	draw_set_transform(view_offset, 0.0, Vector2(view_scale, view_scale))
 	_draw_routes(px)
-	# A soft blue halo round every coast, then the land on top of it.
+	# A soft grey halo round every coast, then the land on top of it.
 	for t in World.all():
 		for poly in (t["polys"] as Array):
 			_outline(poly, Palette.COAST, COAST_PX * px)
@@ -320,7 +320,8 @@ func _draw_routes(px: float) -> void:
 func _draw_highlights(px: float) -> void:
 	for id in targets:
 		for poly in World.polygons(id):
-			_outline(poly, Palette.TARGET, 4.0 * px)
+			_outline(poly, Palette.BORDER_INK, 6.5 * px)
+			_outline(poly, Palette.TARGET, 3.5 * px)
 	for id in [selected, source]:
 		if id == "":
 			continue
@@ -337,16 +338,17 @@ func _draw_rings() -> void:
 			Color(col.r, col.g, col.b, (1.0 - k)), 3.0, true)
 
 
-## The army markers: a circle in the owner's colour, a dark ring, the count.
-## They hold one size on screen, growing a little as you zoom in.
+## The army tokens: a coin in the owner's colour with a brass rim, a small
+## shadow under it, and the count in a bold serif. They hold one size on
+## screen, growing a little as you zoom in.
 func army_radius() -> float:
-	return clampf(13.0 * sqrt(view_scale / maxf(fill_scale(), 0.01)) + 2.0, 12.0, 24.0)
+	return clampf(14.0 * sqrt(view_scale / maxf(fill_scale(), 0.01)) + 4.0, 16.0, 27.0)
 
 
 func _draw_armies() -> void:
 	var r := army_radius()
-	var f := Kit.font("bold")
-	var pt := int(round(r * 1.05))
+	var f := Kit.font("serif_black")
+	var pt := int(round(r * 1.2))
 	for t in World.all():
 		var id: String = t["id"]
 		var seat: int = state.owner[id]
@@ -355,13 +357,17 @@ func _draw_armies() -> void:
 		var c := to_screen(t["centroid"])
 		if c.x < -r or c.x > size.x + r or c.y < -r or c.y > size.y + r:
 			continue
-		draw_circle(c, r, Palette.seat_color(seat))
-		draw_arc(c, r, 0.0, TAU, 36, Palette.BORDER_INK, 2.6, true)
+		var col := Palette.seat_color(seat)
+		draw_circle(c + Vector2(0, 2), r + 1.0, Palette.SHADOW)
+		draw_circle(c, r, Palette.BORDER_INK)
+		draw_circle(c, r - 1.2, Palette.RIM)
+		draw_circle(c, r - 3.2, col)
+		draw_arc(c, r - 3.2, 0.0, TAU, 36, Palette.BORDER_INK.lerp(col, 0.4), 1.0, true)
 		var text := str(int(state.armies[id]))
-		var size_pt := pt if text.length() < 3 else int(pt * 0.8)
+		var size_pt := pt if text.length() < 3 else int(pt * 0.78)
 		var m := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt)
 		draw_string(f, c + Vector2(-m.x * 0.5, size_pt * 0.36), text,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt, Palette.TEXT)
+			HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt, Palette.text_on(col))
 
 
 func _dotted(from: Vector2, to: Vector2, color: Color, width: float, dash: float, gap: float) -> void:

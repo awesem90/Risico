@@ -1,17 +1,22 @@
 ## Small widget factory so the look lives in one place.
 ##
-## One plain sans-serif family (Libre Franklin, a variable font, so each weight
-## is a FontVariation on the one file) and flat chip buttons like Landrule's.
+## Two families, both variable fonts: Playfair Display, a sturdy serif for
+## headings, buttons and army numbers, and Libre Franklin for small print where
+## a serif would get thin. Each weight is a FontVariation on the one file.
 class_name Kit
 extends RefCounted
 
 const SANS := "res://fonts/LibreFranklin.ttf"
+const SERIF := "res://fonts/PlayfairDisplay.ttf"
 
 const WEIGHTS := {
 	"regular": 400,
 	"medium": 500,
 	"semibold": 600,
 	"bold": 700,
+	"serif": 500,
+	"serif_bold": 700,
+	"serif_black": 850,
 }
 
 static var _cache := {}
@@ -21,11 +26,16 @@ static func font(weight: String = "regular") -> Font:
 	if _cache.has(weight):
 		return _cache[weight]
 	var f: Font
-	if ResourceLoader.exists(SANS):
+	var path := SERIF if weight.begins_with("serif") else SANS
+	if ResourceLoader.exists(path):
 		var fv := FontVariation.new()
-		fv.base_font = load(SANS)
+		fv.base_font = load(path)
 		var tag := TextServerManager.get_primary_interface().name_to_tag("wght")
 		fv.variation_opentype = {tag: WEIGHTS.get(weight, 400)}
+		if path == SERIF:
+			# Full-height numbers: the default old-style ones dip and shrink.
+			var ts := TextServerManager.get_primary_interface()
+			fv.opentype_features = {ts.name_to_tag("lnum"): 1}
 		f = fv
 	else:
 		# The face is a nicety, not a dependency - never let it stop a build.
@@ -55,8 +65,8 @@ static func flat(bg: Color, radius: int = 3) -> StyleBoxFlat:
 	return sb
 
 
-## A Landrule chip: light blue when it can be pressed, bright blue when it is
-## the choice in force, dark grey when there is nothing to do.
+## A raised parchment button with a brass edge; brass when it is the choice in
+## force, dark when there is nothing to do. Labels in the bold serif.
 static func chip(text: String, on: bool = false) -> Button:
 	var b := Button.new()
 	b.text = text
@@ -64,18 +74,29 @@ static func chip(text: String, on: bool = false) -> Button:
 	b.custom_minimum_size = Vector2(0, 46)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.clip_text = true
-	b.add_theme_font_override("font", font("medium"))
-	b.add_theme_font_size_override("font_size", 17)
+	b.add_theme_font_override("font", font("serif_bold"))
+	b.add_theme_font_size_override("font_size", 18)
 	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(key, Palette.CHIP_TEXT)
-	b.add_theme_color_override("font_disabled_color", Color("#9A9A9A"))
+	b.add_theme_color_override("font_disabled_color", Palette.CHIP_OFF_TEXT)
 	var base := Palette.CHIP_ON if on else Palette.CHIP
-	b.add_theme_stylebox_override("normal", flat(base))
-	b.add_theme_stylebox_override("hover", flat(base))
-	b.add_theme_stylebox_override("pressed", flat(Palette.CHIP_ON))
+	b.add_theme_stylebox_override("normal", button_box(base, Palette.BAR_EDGE))
+	b.add_theme_stylebox_override("hover", button_box(base, Palette.BAR_EDGE))
+	b.add_theme_stylebox_override("pressed", button_box(Palette.CHIP_ON, Palette.BAR_EDGE, true))
 	b.add_theme_stylebox_override("focus", flat(Color(0, 0, 0, 0)))
-	b.add_theme_stylebox_override("disabled", flat(Palette.CHIP_OFF))
+	b.add_theme_stylebox_override("disabled", button_box(Palette.CHIP_OFF, Color("#6B6255")))
 	return b
+
+
+## The box behind a chip: a thin edge, rounded corners, and a darker bottom
+## edge so it sits up off the page. Pressed, it sits flat.
+static func button_box(bg: Color, edge: Color, pressed: bool = false) -> StyleBoxFlat:
+	var sb := flat(bg, 5)
+	sb.border_color = edge
+	sb.set_border_width_all(1)
+	sb.border_width_bottom = 1 if pressed else 3
+	sb.border_blend = false
+	return sb
 
 
 static func vbox(gap: int = 0) -> VBoxContainer:
