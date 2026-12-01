@@ -431,13 +431,47 @@ func test_playthrough() -> void:
 			check("seed %d all 42 cards accounted for" % seed_v, cards == 42, "got %d" % cards)
 
 
+## An online game travels as JSON; it must come back exactly as it went.
+func test_state_round_trip() -> void:
+	print("\nonline state")
+	var gs := GameState.new(4242)
+	gs.setup(5, [0, 2], true)
+	var bots: Array = []
+	for i in 5:
+		bots.append(Bot.new())
+	for i in 600:
+		if gs.winner_seat != -1:
+			break
+		Bot.apply(gs, (bots[gs.current] as Bot).next_action(gs))
+	gs.hands[gs.current] = [{"shape": Rules.STAR}, {"shape": Rules.CIRCLE}]
+	var sent := JSON.stringify(gs.to_dict())
+	var back := GameState.new()
+	back.load_dict(JSON.parse_string(sent))
+	check("owners survive", back.owner == gs.owner)
+	check("armies survive", back.armies == gs.armies)
+	check("turn and phase survive", back.current == gs.current and back.phase == gs.phase
+		and back.pool == gs.pool and back.turn_number == gs.turn_number)
+	check("cards survive", back.hands == gs.hands and back.deck == gs.deck)
+	check("seats survive", back.seats.size() == 5 and back.seats[2]["is_bot"] == false
+		and back.seats[1]["is_bot"] == true)
+	check("numbers come back as ints", typeof(back.armies[World.ids()[0]]) == TYPE_INT
+		and typeof(back.current) == TYPE_INT)
+	check("the same JSON again", JSON.stringify(back.to_dict()) == sent)
+	# And the game plays on from the copy.
+	var steps := 0
+	while back.winner_seat == -1 and steps < 400000:
+		Bot.apply(back, (bots[back.current] as Bot).next_action(back))
+		steps += 1
+	check("a loaded game plays to the end", back.winner_seat != -1)
+
+
 ## The screen scripts are not exercised by the rules checks, so compile them
 ## here: a typo in one would otherwise only show as a blank screen on a phone.
 func test_scripts_compile() -> void:
 	print("\nscripts")
 	for path in [
 		"res://main.gd", "res://ui/map_view.gd", "res://ui/kit.gd", "res://ui/menu.gd",
-		"res://ui/card_art.gd", "res://data/settings.gd",
+		"res://ui/card_art.gd", "res://data/settings.gd", "res://net/online.gd",
 	]:
 		var s: GDScript = load(path)
 		check("%s compiles" % path.get_file(), s != null and s.can_instantiate())
@@ -445,6 +479,7 @@ func test_scripts_compile() -> void:
 
 func _initialize() -> void:
 	print("Risico - data and rules checks")
+	test_state_round_trip()
 	test_scripts_compile()
 	test_world()
 	test_reinforcements()

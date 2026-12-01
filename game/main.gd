@@ -19,6 +19,16 @@ var amount := 1              ## armies per tap when placing; 0 means all
 var busy := false            ## bots are moving, or the game is over
 var last_roll := ""          ## what the last battle came to, for the bar
 var game_id := 0             ## bumped per game, so an old bot loop knows to stop
+var me := 0                  ## the seat this device plays, -1 for none
+
+# --- online ------------------------------------------------------------------
+var online: Online
+var online_game := false     ## the current game is played with friends online
+var _dirty := false          ## the state changed here and should be sent
+var _loading := false        ## taking in a state from the server
+var _polling := false
+var _poll_wait := 0.0
+const POLL_EVERY := 0.8
 
 # --- nodes -------------------------------------------------------------------
 var map: MapView
@@ -35,7 +45,11 @@ func _ready() -> void:
 	anchor_right = 1.0
 	anchor_bottom = 1.0
 	Settings.ensure_loaded()
+	online = Online.new()
+	add_child(online)
 	_build()
+	menu.online = online
+	menu.online_started.connect(_start_online)
 	var shot := _arg("--shot")
 	if shot != "":
 		_screenshot_mode(shot, _arg("--state", "board"))
@@ -49,6 +63,7 @@ func _open_menu() -> void:
 
 
 func _from_menu_new_game() -> void:
+	online.leave_room()
 	get_tree().paused = false
 	new_game(Settings.opponents + 1, [0])
 
@@ -226,6 +241,8 @@ func new_game(count: int, humans: Array, seed_value: int = 0, run_bots: bool = t
 	busy = not run_bots
 	player_count = count
 	human_seats = humans
+	me = humans[0] if not humans.is_empty() else -1
+	online_game = false
 	gs = GameState.new(seed_value)
 	gs.setup(count, humans, true)
 	bots.clear()
@@ -251,9 +268,9 @@ func new_game(count: int, humans: Array, seed_value: int = 0, run_bots: bool = t
 
 ## The middle of the human's territories, where the view opens.
 func _home_point() -> Vector2:
-	if human_seats.is_empty():
+	if me < 0:
 		return Vector2.INF
-	var mine := Rules.territories_of(gs.owner, human_seats[0])
+	var mine := Rules.territories_of(gs.owner, me)
 	if mine.is_empty():
 		return Vector2.INF
 	var sum := Vector2.ZERO
@@ -267,10 +284,108 @@ func _on_game_over(seat: int) -> void:
 	_show_victory(seat)
 
 
+# --- online ------------------------------------------------------------------
+
+## A game with friends: everyone holds the same state. Whoever is on move plays
+## it here and sends each change; the host also plays the bots. Everyone else
+## checks the server for news a little more than once a second.
+func _start_online(state: Dictionary) -> void:
+	game_id += 1
+	get_tree().paused = false
+	busy = false
+	online_game = true
+	_dirty = false
+	gs = GameState.new()
+	_loading = true
+	gs.load_dict(state)
+	_loading = false
+	player_count = gs.seats.size()
+	human_seats = []
+	bots.clear()
+	for i in gs.seats.size():
+		if gs.seats[i]["is_bot"]:
+			if online.is_host:
+				bots[i] = Bot.new()
+		else:
+			human_seats.append(i)
+	me = online.my_seat
+	gs.changed.connect(_on_state_changed)
+	gs.game_over.connect(_on_game_over)
+	map.state = gs
+	selected = ""
+	source = ""
+	fortify_to = ""
+	amount = 1
+	last_roll = ""
+	for c in overlay.get_children():
+		c.queue_free()
+	map.fit_view(_home_point())
+	_rebuild_legend()
+	_refresh()
+	_maybe_run_bot()
+
+
+func _on_state_changed() -> void:
+	if online_game and not _loading:
+		_dirty = true
+
+
+## True while this device is the one moving the game on.
+func _writing() -> bool:
+	if gs.winner_seat != -1:
+		return false
+	return gs.current == me or (online.is_host and bool(gs.seats[gs.current]["is_bot"]))
+
+
+func _process(delta: float) -> void:
+	if not online_game or gs == null:
+		return
+	if _dirty:
+		_dirty = false
+		online.push(gs.to_dict())
+	if _writing() or online.is_pushing() or _polling or gs.winner_seat != -1:
+		_poll_wait = 0.0
+		return
+	_poll_wait += delta
+	if _poll_wait >= POLL_EVERY:
+		_poll_wait = 0.0
+		_poll()
+
+
+func _poll() -> void:
+	_polling = true
+	var my_game := game_id
+	var r := await online.get_room()
+	_polling = false
+	if my_game != game_id or not online_game:
+		return
+	if not r["ok"] or not (r["data"] is Dictionary):
+		return
+	var room: Dictionary = r["data"]
+	if room["state"] == null or int(room["version"]) <= online.version:
+		return
+	if _writing() or online.is_pushing():
+		return
+	online.version = int(room["version"])
+	_loading = true
+	gs.load_dict(room["state"])
+	_loading = false
+	if gs.current != me:
+		source = ""
+		selected = ""
+		fortify_to = ""
+	last_roll = ""
+	_refresh()
+	if gs.winner_seat != -1:
+		_on_game_over(gs.winner_seat)
+	else:
+		_maybe_run_bot()
+
+
 # --- refresh -----------------------------------------------------------------
 
 func _human_turn() -> bool:
-	return gs.current in human_seats and gs.winner_seat == -1
+	return gs.current == me and gs.winner_seat == -1
 
 
 func _refresh() -> void:
@@ -306,6 +421,8 @@ func _fill_bar() -> void:
 	for c in chips.get_children():
 		c.queue_free()
 	detail.text = last_roll if last_roll != "" else gs.ticker
+	if online_game and online.push_failed != "":
+		detail.text = "Not sent: " + online.push_failed
 
 	if gs.winner_seat != -1:
 		status.text = "%s won the world." % _who(gs.winner_seat)
@@ -427,7 +544,7 @@ func _chip(text: String, on: bool, action: Callable, enabled: bool = true) -> Bu
 
 
 func _who(seat: int) -> String:
-	return "You" if seat in human_seats else gs.seat_name(seat)
+	return "You" if seat == me else gs.seat_name(seat)
 
 
 # --- legend ------------------------------------------------------------------
@@ -478,9 +595,9 @@ func _draw_legend_cell(cell: Control, seat: int) -> void:
 ## Your cards as small white cards, right-aligned and overlapping when there
 ## are many. The best set in hand is marked in blue.
 func _draw_hand() -> void:
-	if gs == null or human_seats.is_empty():
+	if gs == null or me < 0:
 		return
-	var hand: Array = gs.hands[human_seats[0]]
+	var hand: Array = gs.hands[me]
 	if hand.is_empty():
 		return
 	var marked: Array = Rules.best_set(hand)
@@ -653,6 +770,9 @@ func _end_turn() -> void:
 
 
 func _new_game_again() -> void:
+	if online_game:
+		_open_menu()
+		return
 	busy = false
 	new_game(player_count, human_seats)
 
@@ -660,7 +780,7 @@ func _new_game_again() -> void:
 # --- bots --------------------------------------------------------------------
 
 func _maybe_run_bot() -> void:
-	if gs.winner_seat != -1 or not gs.is_bot_turn() or busy:
+	if gs.winner_seat != -1 or not gs.is_bot_turn() or not bots.has(gs.current) or busy:
 		return
 	_run_bot_turn()
 
@@ -691,7 +811,7 @@ func _run_bot_turn() -> void:
 			if kind == "attack":
 				map.ping(World.centroid(action["to"]), Palette.seat_color(seat))
 				# When a bot hits one of yours, say so in the bar.
-				if not info.is_empty() and info["defender"] in human_seats:
+				if not info.is_empty() and info["defender"] == me:
 					last_roll = "%s attacks %s: %s" % [
 						gs.seat_name(seat), World.terr_name(action["to"]), _roll_text(info, false),
 					]
@@ -732,7 +852,7 @@ func _show_victory(seat: int) -> void:
 	shade.add_child(card)
 
 	var col := Kit.vbox(10)
-	var you: bool = seat in human_seats
+	var you: bool = seat == me
 	var who := Kit.label("You won!" if you else "%s won" % gs.seat_name(seat), 26,
 		Palette.TEXT, "bold")
 	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

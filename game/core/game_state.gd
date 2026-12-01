@@ -479,3 +479,69 @@ func seat_color(seat: int) -> Color:
 
 func is_bot_turn() -> bool:
 	return winner_seat == -1 and seats[current]["is_bot"]
+
+
+# --- online ------------------------------------------------------------------
+
+## The whole match as plain JSON-safe data, for sending to the other players.
+func to_dict() -> Dictionary:
+	var seat_out: Array = []
+	for s in seats:
+		seat_out.append({"name": s["name"], "is_bot": s["is_bot"], "alive": s["alive"]})
+	return {
+		"owner": owner.duplicate(), "armies": armies.duplicate(), "seats": seat_out,
+		"current": current, "first_seat": first_seat, "phase": phase, "pool": pool,
+		"setup_left": setup_left.duplicate(), "turn_number": turn_number, "turn_id": turn_id,
+		"ticker": ticker, "winner_seat": winner_seat, "took_territory": took_territory,
+		"card_drawn": card_drawn, "has_fortified": has_fortified, "forced_trade": forced_trade,
+		"pending_occupy": pending_occupy.duplicate(), "hands": hands.duplicate(true),
+		"deck": deck.duplicate(true), "discard": discard.duplicate(true),
+		"sets_traded": sets_traded,
+	}
+
+
+## Take over a match sent by another player. JSON turns every number into a
+## float, so each one is turned back into an int here.
+func load_dict(d: Dictionary) -> void:
+	owner.clear()
+	armies.clear()
+	for id in d["owner"]:
+		owner[id] = int(d["owner"][id])
+		armies[id] = int(d["armies"][id])
+	seats.clear()
+	for i in (d["seats"] as Array).size():
+		var s: Dictionary = d["seats"][i]
+		seats.append({"name": str(s["name"]), "color": Palette.seat_color(i),
+			"is_bot": bool(s["is_bot"]), "alive": bool(s["alive"])})
+	current = int(d["current"])
+	first_seat = int(d["first_seat"])
+	phase = str(d["phase"])
+	pool = int(d["pool"])
+	setup_left = (d["setup_left"] as Array).map(func(v): return int(v))
+	turn_number = int(d["turn_number"])
+	turn_id = int(d["turn_id"])
+	ticker = str(d["ticker"])
+	winner_seat = int(d["winner_seat"])
+	took_territory = bool(d["took_territory"])
+	card_drawn = bool(d["card_drawn"])
+	has_fortified = bool(d["has_fortified"])
+	forced_trade = bool(d["forced_trade"])
+	pending_occupy = {}
+	var p: Dictionary = d["pending_occupy"]
+	if not p.is_empty():
+		pending_occupy = {"from": str(p["from"]), "to": str(p["to"]),
+			"min": int(p["min"]), "max": int(p["max"])}
+	hands.clear()
+	for h in d["hands"]:
+		hands.append(_cards_from(h))
+	deck = _cards_from(d["deck"])
+	discard = _cards_from(d["discard"])
+	sets_traded = int(d["sets_traded"])
+	changed.emit()
+
+
+static func _cards_from(arr: Array) -> Array:
+	var out: Array = []
+	for c in arr:
+		out.append({"shape": int(c["shape"])})
+	return out

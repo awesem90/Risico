@@ -9,13 +9,15 @@ of 42 territories.
   bonuses and dice combat
 * Cards: take a territory and you earn a circle, diamond or star when your turn ends. Sets pay
   a fixed amount: three circles 4, three diamonds 6, one of each 8, three stars 10
-* A start menu with New Game, Join Game (online play is coming) and Settings (opponents, bot speed)
+* Online play with up to six friends: New Game → Online with friends gives a five-letter code,
+  friends tap Join Game and type it, bots fill the empty seats. Runs on Supabase (see below)
+* Settings: opponents, bot speed, the card values
 * Real territory shapes filling the whole screen; pan sideways and pinch to zoom
 * 2-6 seats, heuristic bots, win detection
 
 ## Download
 
-Grab `Risico-0.6.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.7.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 
@@ -47,3 +49,14 @@ territory outlines were flattened to polygons, cleaned up, and given army positi
 Interface font: Libre Franklin, SIL Open Font License (`game/fonts/OFL-LibreFranklin.txt`).
 
 Not affiliated with or endorsed by Hasbro; Risk is their trademark.
+
+## Online play
+
+Rooms and moves live in a Supabase project. `supabase/schema.sql` creates the two tables and the
+functions the app calls; paste it into the Supabase SQL editor and run it. The tables are closed to
+direct access, so the publishable key in `game/net/online.gd` can only call those functions. Each
+install keeps a secret player token in `user://online.cfg` that proves which seat is its own; only
+the player on move (or the host, for bot seats) can send a new state.
+
+`godot --headless --path game --script res://dev/online_check.gd` checks the server side, and
+`res://dev/friend.gd -- <CODE>` joins a room as a test friend that plays its own turns.
