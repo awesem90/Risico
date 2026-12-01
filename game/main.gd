@@ -131,7 +131,7 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 						_strike(target)
 				break
 		"cards":
-			gs.hands[0] = [{"shape": Rules.STAR}, {"shape": Rules.CIRCLE}, {"shape": Rules.STAR}, {"shape": Rules.STAR}]
+			gs.hands[0] = [{"type": Rules.ARTILLERY}, {"type": Rules.INFANTRY}, {"type": Rules.CAVALRY}, {"type": Rules.ARTILLERY}, {"type": Rules.INFANTRY}]
 	busy = true
 	_refresh()
 	await _write_shot(path)
@@ -614,7 +614,7 @@ func _draw_hand() -> void:
 	for i in n:
 		var lift := 0.0 if i in marked else 2.0
 		CardArt.draw_card(hand_view, Rect2(Vector2(x + step * i, lift), CARD_SIZE),
-			int(hand[i]["shape"]), i in marked)
+			int(hand[i]["type"]), i in marked)
 
 
 # --- player actions ----------------------------------------------------------

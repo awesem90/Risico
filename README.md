@@ -7,8 +7,9 @@ of 42 territories.
   your territories to place armies, attack and fortify
 * Classic World Domination rules from the Parker Brothers rulebook: reinforcements, continent
   bonuses and dice combat
-* Cards: take a territory and you earn a circle, diamond or star when your turn ends. Sets pay
-  a fixed amount: three circles 4, three diamonds 6, one of each 8, three stars 10
+* Cards: take a territory and you earn an infantry, cavalry or artillery card when your turn ends.
+  Sets pay a fixed amount: three infantry 4, three cavalry 6, three artillery 8, one of each 10.
+  Holding five cards at the start of your turn, you must trade
 * Online play with up to six friends: New Game → Online with friends gives a five-letter code,
   friends tap Join Game and type it, bots fill the empty seats. Runs on Supabase (see below)
 * Settings: opponents, bot speed, the card values
@@ -18,7 +19,7 @@ of 42 territories.
 
 ## Download
 
-Grab `Risico-0.8.apk` from the [Releases](../../releases/latest) page and install it on your phone.
+Grab `Risico-0.9.apk` from the [Releases](../../releases/latest) page and install it on your phone.
 It is a debug-signed build for 64-bit ARM phones: allow "install unknown apps" for your browser or
 file manager.
 

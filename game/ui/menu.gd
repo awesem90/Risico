@@ -343,21 +343,28 @@ func _section(text: String) -> void:
 ## The four sets and what they pay, drawn as little cards.
 func _card_table() -> Control:
 	var rows := [
-		[[Rules.CIRCLE, Rules.CIRCLE, Rules.CIRCLE], Rules.SET_THREE[Rules.CIRCLE]],
-		[[Rules.DIAMOND, Rules.DIAMOND, Rules.DIAMOND], Rules.SET_THREE[Rules.DIAMOND]],
-		[[Rules.CIRCLE, Rules.DIAMOND, Rules.STAR], Rules.SET_MIXED],
-		[[Rules.STAR, Rules.STAR, Rules.STAR], Rules.SET_THREE[Rules.STAR]],
+		[[Rules.INFANTRY, Rules.INFANTRY, Rules.INFANTRY], "3 infantry",
+			Rules.SET_THREE[Rules.INFANTRY]],
+		[[Rules.CAVALRY, Rules.CAVALRY, Rules.CAVALRY], "3 cavalry",
+			Rules.SET_THREE[Rules.CAVALRY]],
+		[[Rules.ARTILLERY, Rules.ARTILLERY, Rules.ARTILLERY], "3 artillery",
+			Rules.SET_THREE[Rules.ARTILLERY]],
+		[[Rules.INFANTRY, Rules.CAVALRY, Rules.ARTILLERY], "one of each", Rules.SET_MIXED],
 	]
+	const ROW := 54.0
 	var table := Control.new()
-	table.custom_minimum_size = Vector2(300, rows.size() * 44)
+	table.custom_minimum_size = Vector2(300, rows.size() * ROW)
 	table.draw.connect(func():
-		var f := Kit.font("serif_bold")
+		var bold := Kit.font("serif_bold")
+		var small := Kit.font("regular")
 		for r in rows.size():
-			var y := r * 44.0
-			var shapes: Array = rows[r][0]
+			var y := r * ROW
+			var kinds: Array = rows[r][0]
 			for i in 3:
-				CardArt.draw_card(table, Rect2(40 + i * 34, y + 2, 28, 38), shapes[i])
-			table.draw_string(f, Vector2(160, y + 28), "= %d armies" % rows[r][1],
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Palette.TEXT)
+				CardArt.draw_card(table, Rect2(i * 38, y + 2, 34, 48), kinds[i])
+			table.draw_string(small, Vector2(126, y + 22), rows[r][1],
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Palette.TEXT_MUTED)
+			table.draw_string(bold, Vector2(126, y + 44), "%d armies" % rows[r][2],
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Palette.TEXT)
 	)
 	return table

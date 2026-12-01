@@ -270,20 +270,20 @@ func test_cards() -> void:
 	check("42 cards", deck.size() == 42)
 	var per := [0, 0, 0]
 	for c in deck:
-		per[int(c["shape"])] += 1
-	check("14 of each shape", per == [14, 14, 14], str(per))
+		per[int(c["type"])] += 1
+	check("14 of each type", per == [14, 14, 14], str(per))
 
-	var circle := {"shape": Rules.CIRCLE}
-	var diamond := {"shape": Rules.DIAMOND}
-	var star := {"shape": Rules.STAR}
-	check("three alike is a set", Rules.is_set([star, star, star]))
-	check("one of each is a set", Rules.is_set([circle, diamond, star]))
-	check("two alike and one other is not", not Rules.is_set([circle, circle, star]))
-	check("three circles pay 4", Rules.set_value([circle, circle, circle]) == 4)
-	check("three diamonds pay 6", Rules.set_value([diamond, diamond, diamond]) == 6)
-	check("one of each pays 8", Rules.set_value([star, circle, diamond]) == 8)
-	check("three stars pay 10", Rules.set_value([star, star, star]) == 10)
-	check("no set pays nothing", Rules.set_value([star, star, circle]) == 0)
+	var inf := {"type": Rules.INFANTRY}
+	var cav := {"type": Rules.CAVALRY}
+	var art := {"type": Rules.ARTILLERY}
+	check("three alike is a set", Rules.is_set([art, art, art]))
+	check("one of each is a set", Rules.is_set([inf, cav, art]))
+	check("two alike and one other is not", not Rules.is_set([inf, inf, art]))
+	check("three infantry pay 4", Rules.set_value([inf, inf, inf]) == 4)
+	check("three cavalry pay 6", Rules.set_value([cav, cav, cav]) == 6)
+	check("three artillery pay 8", Rules.set_value([art, art, art]) == 8)
+	check("one of each pays 10", Rules.set_value([art, inf, cav]) == 10)
+	check("no set pays nothing", Rules.set_value([art, art, inf]) == 0)
 
 	# Every five-card hand holds a set, which is what makes the forced trade at
 	# five always possible.
@@ -295,34 +295,34 @@ func test_cards() -> void:
 					for e in 3:
 						var hand: Array = []
 						for x in [a, b, c, d, e]:
-							hand.append({"shape": x})
+							hand.append({"type": x})
 						if Rules.sets_in(hand).is_empty():
 							all_hold = false
 	check("any five cards hold a set", all_hold)
 
 	# The best set is the one that pays most.
-	var h := [circle, circle, circle, star, star, star, diamond]
-	check("best set picks the stars", Rules.picks_value(h, Rules.best_set(h)) == 10)
+	var h := [inf, inf, inf, art, art, art, cav]
+	check("best set picks one of each", Rules.picks_value(h, Rules.best_set(h)) == 10)
 
 	# A trade at the start of a turn.
 	var gs := GameState.new(777)
 	gs.setup(3, [], true)
 	var seat := gs.current
-	gs.hands[seat] = [star, star, circle, star]
+	gs.hands[seat] = [art, art, inf, art]
 	var pool_before := gs.pool
 	check("can trade at the start of the turn", gs.can_trade())
-	check("hand shows the value", gs.next_trade_value() == 10)
+	check("hand shows the value", gs.next_trade_value() == 8)
 	check("trade succeeds", gs.trade())
-	check("three stars add 10", gs.pool == pool_before + 10, "pool %d" % gs.pool)
+	check("three artillery add 8", gs.pool == pool_before + 8, "pool %d" % gs.pool)
 	check("traded cards are discarded", gs.discard.size() == 3 and gs.hand().size() == 1)
-	check("the same set pays the same again", Rules.set_value([star, star, star]) == 10)
+	check("the same set pays the same again", Rules.set_value([art, art, art]) == 8)
 
 	# Five in hand at the start of a turn blocks the attack phase until traded.
 	gs = GameState.new(778)
 	gs.setup(3, [], true)
 	var five: Array = []
 	for i in 5:
-		five.append({"shape": i % 3})
+		five.append({"type": i % 3})
 	gs.hands[gs.current] = five
 	gs.deploy(Rules.territories_of(gs.owner, gs.current)[0], gs.pool)
 	gs.set_phase(GameState.PHASE_ATTACK)
@@ -443,7 +443,7 @@ func test_state_round_trip() -> void:
 		if gs.winner_seat != -1:
 			break
 		Bot.apply(gs, (bots[gs.current] as Bot).next_action(gs))
-	gs.hands[gs.current] = [{"shape": Rules.STAR}, {"shape": Rules.CIRCLE}]
+	gs.hands[gs.current] = [{"type": Rules.ARTILLERY}, {"type": Rules.INFANTRY}]
 	var sent := JSON.stringify(gs.to_dict())
 	var back := GameState.new()
 	back.load_dict(JSON.parse_string(sent))

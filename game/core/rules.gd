@@ -12,19 +12,20 @@ const STARTING_ARMIES := {2: 40, 3: 35, 4: 30, 5: 25, 6: 20}
 const MAX_ATTACK_DICE := 3
 const MAX_DEFEND_DICE := 2
 
-## Card shapes. A card is just a shape: no territory, no wild cards. The deck
-## holds fourteen of each.
-const CIRCLE := 0
-const DIAMOND := 1
-const STAR := 2
-const SHAPE_NAMES := ["Circle", "Diamond", "Star"]
-const CARDS_PER_SHAPE := 14
+## Card types. A card shows one troop type, no territory, and there are no wild
+## cards. The deck holds fourteen of each.
+const INFANTRY := 0
+const CAVALRY := 1
+const ARTILLERY := 2
+const TYPE_NAMES := ["Infantry", "Cavalry", "Artillery"]
+const CARDS_PER_TYPE := 14
 const DECK_SIZE := 42
 
 ## What a set of three pays, always the same no matter how many sets have
-## gone before: three circles 4, three diamonds 6, one of each 8, three stars 10.
-const SET_THREE := [4, 6, 10]   ## by shape
-const SET_MIXED := 8
+## gone before: three infantry 4, three cavalry 6, three artillery 8, and one of
+## each 10.
+const SET_THREE := [4, 6, 8]   ## three of a kind, by type
+const SET_MIXED := 10          ## one of each
 
 ## Holding this many cards at the start of your turn forces a trade.
 const MUST_TRADE_AT := 5
@@ -107,36 +108,36 @@ static func occupy_max(armies_from: int) -> int:
 
 # --- cards -------------------------------------------------------------------
 
-## The full draw pile: fourteen circles, fourteen diamonds, fourteen stars.
+## The full draw pile: fourteen of each troop type.
 static func full_deck() -> Array:
 	var deck: Array = []
-	for shape in 3:
-		for i in CARDS_PER_SHAPE:
-			deck.append({"shape": shape})
+	for kind in 3:
+		for i in CARDS_PER_TYPE:
+			deck.append({"type": kind})
 	return deck
 
 
 static func card_label(card: Dictionary) -> String:
-	return SHAPE_NAMES[int(card["shape"])]
+	return TYPE_NAMES[int(card["type"])]
 
 
-## Three of one shape, or one of each.
+## Three of one type, or one of each.
 static func is_set(cards: Array) -> bool:
 	if cards.size() != 3:
 		return false
-	var shapes := {}
+	var kinds := {}
 	for c in cards:
-		shapes[int(c["shape"])] = true
-	return shapes.size() == 1 or shapes.size() == 3
+		kinds[int(c["type"])] = true
+	return kinds.size() == 1 or kinds.size() == 3
 
 
-## Armies a set pays: 4 for circles, 6 for diamonds, 8 for one of each, 10 for
-## stars. Zero when the cards are not a set.
+## Armies a set pays: 4 for infantry, 6 for cavalry, 8 for artillery, 10 for
+## one of each. Zero when the cards are not a set.
 static func set_value(cards: Array) -> int:
 	if not is_set(cards):
 		return 0
-	var a := int(cards[0]["shape"])
-	if a == int(cards[1]["shape"]):
+	var a := int(cards[0]["type"])
+	if a == int(cards[1]["type"]):
 		return SET_THREE[a]
 	return SET_MIXED
 

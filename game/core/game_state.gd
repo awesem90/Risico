@@ -543,5 +543,5 @@ func load_dict(d: Dictionary) -> void:
 static func _cards_from(arr: Array) -> Array:
 	var out: Array = []
 	for c in arr:
-		out.append({"shape": int(c["shape"])})
+		out.append({"type": int(c["type"])})
 	return out
