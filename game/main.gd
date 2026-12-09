@@ -20,6 +20,14 @@ var busy := false            ## bots are moving, or the game is over
 var last_roll := ""          ## what the last battle came to, for the bar
 var game_id := 0             ## bumped per game, so an old bot loop knows to stop
 var me := 0                  ## the seat this device plays, -1 for none
+var draft: Dictionary = {}   ## opening armies placed here but not yet sent
+var draft_sent := false      ## the opening placement is on its way
+var mark_for := ""           ## a territory just taken, waiting for an emoji
+
+const EMOJIS := ["😎", "💪", "😂", "🔥", "👋"]
+## A player has a week to take their turn; after that anyone at the table
+## plays it for them with the bot brain.
+const SHOT_CLOCK := 7 * 24 * 3600
 
 # --- online ------------------------------------------------------------------
 var online: Online
@@ -29,6 +37,9 @@ var _loading := false        ## taking in a state from the server
 var _polling := false
 var _poll_wait := 0.0
 const POLL_EVERY := 0.8
+var stand_in := -1           ## a seat whose overdue turn this device is playing
+var turn_age := 0            ## seconds the player on move has had, per the server
+var _turn_age_at := 0        ## when turn_age was read, in ticks
 
 # --- nodes -------------------------------------------------------------------
 var map: MapView
@@ -103,13 +114,24 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 		return
 
 	new_game(6, [0], 20260826, false)
+	if state_name == "setup":
+		var mine := Rules.territories_of(gs.owner, 0)
+		draft = {mine[0]: 5, mine[2]: 3}
+		map.extra = draft
+		amount = 3
+		busy = false
+		_refresh()
+		await _write_shot(path)
+		return
+	gs._bot_place(0)
+	gs.finish_setup()
 	# The opening roll picks who starts; these shots want the human on move.
 	if gs.current != 0:
 		gs.first_seat = 0
 		gs.current = 0
 		gs.begin_turn()
 	match state_name:
-		"attack", "capture":
+		"attack", "capture", "mark":
 			gs.deploy(Rules.territories_of(gs.owner, 0)[0], gs.pool)
 			gs.set_phase(GameState.PHASE_ATTACK)
 			for id in Rules.territories_of(gs.owner, 0):
@@ -122,13 +144,19 @@ func _screenshot_mode(path: String, state_name: String) -> void:
 					continue
 				gs.armies[id] = 9
 				source = id
-				if state_name == "capture":
+				selected = target
+				if state_name != "attack":
 					gs.armies[target] = 1
 					while gs.pending_occupy.is_empty():
 						gs.armies[target] = 1
 						gs.owner[target] = 1
 						gs.armies[id] = 9
 						_strike(target)
+				if state_name == "mark":
+					_occupy(int(gs.pending_occupy["max"]))
+					gs.captured_ids.append(id)
+					gs.marks[id] = {"e": "🔥", "seat": 0}
+					map.fit_view(World.centroid(target))
 				break
 		"cards":
 			gs.hands[0] = [{"type": Rules.ARTILLERY}, {"type": Rules.INFANTRY}, {"type": Rules.CAVALRY}, {"type": Rules.ARTILLERY}, {"type": Rules.INFANTRY}]
@@ -246,13 +274,15 @@ func new_game(count: int, humans: Array, seed_value: int = 0, run_bots: bool = t
 	me = humans[0] if not humans.is_empty() else -1
 	online_game = false
 	gs = GameState.new(seed_value)
-	gs.setup(count, humans, true)
+	gs.setup(count, humans, true, true)
+	_reset_table()
 	bots.clear()
 	for i in count:
 		if not (i in humans):
 			bots[i] = Bot.new()
 	gs.game_over.connect(_on_game_over)
 	map.state = gs
+	map.viewer = me
 	selected = ""
 	source = ""
 	fortify_to = ""
@@ -281,6 +311,13 @@ func _home_point() -> Vector2:
 	return sum / mine.size()
 
 
+func _reset_table() -> void:
+	draft = {}
+	draft_sent = false
+	mark_for = ""
+	map.extra = draft
+
+
 func _on_game_over(seat: int) -> void:
 	busy = true
 	_show_victory(seat)
@@ -301,6 +338,10 @@ func _start_online(state: Dictionary) -> void:
 	_loading = true
 	gs.load_dict(state)
 	_loading = false
+	_reset_table()
+	stand_in = -1
+	turn_age = 0
+	_turn_age_at = Time.get_ticks_msec()
 	player_count = gs.seats.size()
 	human_seats = []
 	bots.clear()
@@ -314,6 +355,7 @@ func _start_online(state: Dictionary) -> void:
 	gs.changed.connect(_on_state_changed)
 	gs.game_over.connect(_on_game_over)
 	map.state = gs
+	map.viewer = me
 	selected = ""
 	source = ""
 	fortify_to = ""
@@ -334,9 +376,10 @@ func _on_state_changed() -> void:
 
 ## True while this device is the one moving the game on.
 func _writing() -> bool:
-	if gs.winner_seat != -1:
+	if gs.winner_seat != -1 or gs.phase == GameState.PHASE_SETUP:
 		return false
-	return gs.current == me or (online.is_host and bool(gs.seats[gs.current]["is_bot"]))
+	return (gs.current == me or gs.current == stand_in
+		or (online.is_host and bool(gs.seats[gs.current]["is_bot"])))
 
 
 func _process(delta: float) -> void:
@@ -364,24 +407,56 @@ func _poll() -> void:
 	if not r["ok"] or not (r["data"] is Dictionary):
 		return
 	var room: Dictionary = r["data"]
-	if room["state"] == null or int(room["version"]) <= online.version:
-		return
+	turn_age = int(room.get("turn_age", 0))
+	_turn_age_at = Time.get_ticks_msec()
 	if _writing() or online.is_pushing():
 		return
-	online.version = int(room["version"])
-	_loading = true
-	gs.load_dict(room["state"])
-	_loading = false
-	if gs.current != me:
-		source = ""
-		selected = ""
-		fortify_to = ""
-	last_roll = ""
-	_refresh()
+	if room["state"] != null and int(room["version"]) > online.version:
+		online.version = int(room["version"])
+		_loading = true
+		gs.load_dict(room["state"])
+		_loading = false
+		if gs.current != me:
+			source = ""
+			selected = ""
+			fortify_to = ""
+			mark_for = ""
+		if gs.phase != GameState.PHASE_SETUP or (me >= 0 and int(gs.setup_left[me]) == 0):
+			draft = {}
+			draft_sent = false
+			map.extra = draft
+		last_roll = ""
 	if gs.winner_seat != -1:
+		_refresh()
 		_on_game_over(gs.winner_seat)
+		return
+	if gs.phase == GameState.PHASE_SETUP:
+		_maybe_finish_setup()
+	elif turn_age >= SHOT_CLOCK and gs.current != me and not gs.seats[gs.current]["is_bot"]:
+		# A week gone: play the turn for them, as a bot would.
+		stand_in = gs.current
+		bots[stand_in] = Bot.new()
+	_refresh()
+	_maybe_run_bot()
+
+
+## Once everyone has placed, the first player's device (the host for a bot)
+## starts the war. After a week, anyone may place the stragglers' armies.
+func _maybe_finish_setup() -> void:
+	if not gs.setup_complete():
+		if turn_age < SHOT_CLOCK or (me >= 0 and int(gs.setup_left[me]) > 0):
+			return
+		for seat in gs.seats.size():
+			if int(gs.setup_left[seat]) > 0:
+				gs._bot_place(seat)
 	else:
-		_maybe_run_bot()
+		var first := gs.first_seat
+		var mine := first == me or (online.is_host and bool(gs.seats[first]["is_bot"]))
+		if not mine and turn_age < SHOT_CLOCK:
+			return
+	gs.finish_setup()
+	_dirty = true
+	map.fit_view(_home_point())
 
 
 # --- refresh -----------------------------------------------------------------
@@ -394,7 +469,8 @@ func _refresh() -> void:
 	if gs == null:
 		return
 	map.source = source
-	map.selected = fortify_to if fortify_to != "" else ""
+	map.selected = fortify_to if fortify_to != "" else selected
+	map.extra = draft
 	map.targets = _targets()
 	map.queue_redraw()
 	_refresh_legend()
@@ -421,6 +497,7 @@ func _targets() -> Dictionary:
 ## that fit this moment.
 func _fill_bar() -> void:
 	for c in chips.get_children():
+		chips.remove_child(c)
 		c.queue_free()
 	detail.text = last_roll if last_roll != "" else gs.ticker
 	if online_game and online.push_failed != "":
@@ -431,8 +508,12 @@ func _fill_bar() -> void:
 		_chip("New game", false, func(): _new_game_again())
 		return
 
+	if gs.phase == GameState.PHASE_SETUP:
+		_bar_setup()
+		return
+
 	if not _human_turn():
-		status.text = "%s's turn" % gs.seat_name(gs.current)
+		status.text = "%s's turn%s" % [gs.seat_name(gs.current), _clock_text()]
 		for i in 4:
 			_chip("-", false, Callable(), false)
 		return
@@ -444,6 +525,79 @@ func _fill_bar() -> void:
 			_bar_attack()
 		GameState.PHASE_FORTIFY:
 			_bar_fortify()
+
+
+## " · 6 days left" on another player's turn online, while they have a week.
+func _clock_text() -> String:
+	if not online_game or gs.seats[gs.current]["is_bot"] or gs.current == stand_in:
+		return ""
+	var gone := turn_age + (Time.get_ticks_msec() - _turn_age_at) / 1000
+	var left: int = maxi(0, SHOT_CLOCK - gone)
+	if left >= 86400:
+		return " · %d days left" % (left / 86400) if left >= 2 * 86400 else " · 1 day left"
+	return " · %dh left" % maxi(1, left / 3600)
+
+
+## How many opening armies are still to go on the board here.
+func _setup_left() -> int:
+	if me < 0 or gs.phase != GameState.PHASE_SETUP:
+		return 0
+	var used := 0
+	for id in draft:
+		used += int(draft[id])
+	return int(gs.setup_left[me]) - used
+
+
+## Everyone places their opening armies at the same time, unseen by the others,
+## and sends them all at once.
+func _bar_setup() -> void:
+	var placing := me >= 0 and int(gs.setup_left[me]) > 0 and not draft_sent
+	if not placing:
+		var waiting: Array = []
+		for seat in gs.seats.size():
+			if int(gs.setup_left[seat]) > 0 and seat != me:
+				waiting.append(gs.seat_name(seat))
+		status.text = (
+			"Sending your armies…" if draft_sent and me >= 0 and int(gs.setup_left[me]) > 0
+			else "Waiting for %s to place" % ", ".join(waiting) if not waiting.is_empty()
+			else "Everyone has placed. Starting…"
+		)
+		for i in 4:
+			_chip("-", false, Callable(), false)
+		return
+	var left := _setup_left()
+	status.text = (
+		"Place your opening armies: %d left" % left if left > 0
+		else "All placed. Done?"
+	)
+	for n in AMOUNTS:
+		var pick: int = n
+		_chip("All" if n == 0 else str(n), amount == n, func(): amount = pick; _refresh(), left > 0)
+	_chip("Undo", false, func(): draft = {}; _refresh(), not draft.is_empty())
+	_chip("Done", left == 0, func(): _send_setup(), left == 0)
+
+
+func _send_setup() -> void:
+	if _setup_left() != 0 or draft_sent:
+		return
+	if not online_game:
+		gs.apply_setup(me, draft)
+		draft = {}
+		if gs.setup_complete():
+			gs.finish_setup()
+		_refresh()
+		_maybe_run_bot()
+		return
+	draft_sent = true
+	_refresh()
+	var my_game := game_id
+	var r := await online.submit_setup(draft)
+	if my_game != game_id:
+		return
+	if not r["ok"]:
+		draft_sent = false
+		last_roll = "Not sent: " + str(r["error"])
+	_refresh()
 
 
 func _bar_deploy() -> void:
@@ -480,18 +634,34 @@ func _bar_attack() -> void:
 		_amount_chips()
 		return
 
-	if source == "":
+	if mark_for != "" and gs.captured_ids.has(mark_for) and gs.owner.get(mark_for, -1) == me:
+		status.text = "Leave a mark on %s?" % World.terr_name(mark_for)
+		for e in EMOJIS:
+			var pick: String = e
+			var b := _chip(e, false, func(): _set_mark(pick))
+			b.add_theme_font_override("font", MapView.emoji_font())
+			b.add_theme_font_size_override("font_size", 22)
+		_chip("Skip", false, func(): mark_for = ""; _refresh())
+		return
+
+	# Tapping a target only picks it; nothing rolls until Attack or Blitz.
+	var armed: bool = (
+		source != "" and selected != "" and gs.owner.get(selected, -1) != gs.current
+		and Rules.is_valid_attack(gs.owner, gs.armies, gs.current, source, selected)
+	)
+	if armed:
+		status.text = "Attack %s? %d vs %d" % [World.terr_name(selected),
+			int(gs.armies[source]) - 1, int(gs.armies[selected])]
+	elif source == "":
 		status.text = "Attack: tap one of your territories"
 	elif _targets().is_empty():
 		status.text = "%s can't attack from here" % World.terr_name(source)
 	else:
 		status.text = "Attack from %s: tap a yellow one" % World.terr_name(source)
-	var can_again: bool = (
-		source != "" and selected != "" and gs.owner.get(selected, -1) != gs.current
-		and Rules.is_valid_attack(gs.owner, gs.armies, gs.current, source, selected)
-	)
-	_chip("Again", false, func(): _strike(selected), can_again)
-	_chip("Blitz", false, func(): _blitz(selected), can_again)
+	_chip("Attack", armed, func(): _strike(selected), armed)
+	_chip("Blitz", false, func(): _blitz(selected), armed)
+	if armed:
+		_chip("Cancel", false, func(): selected = ""; last_roll = ""; _refresh())
 	_chip("End attack", false, func(): _end_attack())
 
 
@@ -620,8 +790,14 @@ func _draw_hand() -> void:
 # --- player actions ----------------------------------------------------------
 
 func _on_territory_tapped(id: String) -> void:
-	if gs == null or busy or not _human_turn():
+	if gs == null or busy:
 		return
+	if gs.phase == GameState.PHASE_SETUP:
+		_draft_place(id)
+		return
+	if not _human_turn():
+		return
+	mark_for = ""
 	var mine: bool = gs.owner[id] == gs.current
 	match gs.phase:
 		GameState.PHASE_DEPLOY:
@@ -635,8 +811,8 @@ func _on_territory_tapped(id: String) -> void:
 				source = id if source != id else ""
 				selected = ""
 			elif source != "" and _targets().has(id):
-				_strike(id)
-				return
+				selected = id if selected != id else ""
+				last_roll = ""
 		GameState.PHASE_FORTIFY:
 			if gs.has_fortified or not mine:
 				return
@@ -656,6 +832,23 @@ func _on_background_tapped() -> void:
 		source = ""
 		selected = ""
 		fortify_to = ""
+	_refresh()
+
+
+## Add opening armies to the draft on one of your own territories.
+func _draft_place(id: String) -> void:
+	var left := _setup_left()
+	if draft_sent or left <= 0 or gs.owner[id] != me:
+		return
+	var n: int = left if amount == 0 else mini(amount, left)
+	draft[id] = int(draft.get(id, 0)) + n
+	map.ping(World.centroid(id), Palette.seat_color(me))
+	_refresh()
+
+
+func _set_mark(emoji: String) -> void:
+	gs.set_mark(mark_for, emoji)
+	mark_for = ""
 	_refresh()
 
 
@@ -736,6 +929,7 @@ func _roll_text(info: Dictionary, attacking: bool = true) -> String:
 func _after_capture(to_id: String) -> void:
 	var from_id := source
 	selected = ""
+	mark_for = to_id
 	if int(gs.armies[to_id]) >= 2:
 		source = to_id
 	elif int(gs.armies[from_id]) < 2:
@@ -753,6 +947,7 @@ func _end_attack() -> void:
 	gs.set_phase(GameState.PHASE_FORTIFY)
 	source = ""
 	selected = ""
+	mark_for = ""
 	last_roll = ""
 	_refresh()
 
@@ -785,9 +980,17 @@ func _new_game_again() -> void:
 # --- bots --------------------------------------------------------------------
 
 func _maybe_run_bot() -> void:
-	if gs.winner_seat != -1 or not gs.is_bot_turn() or not bots.has(gs.current) or busy:
+	if not _bot_on_move() or busy:
 		return
 	_run_bot_turn()
+
+
+## A bot plays the seat on move: a real bot, or a player whose week ran out.
+func _bot_on_move() -> bool:
+	return (
+		gs.winner_seat == -1 and not gs.in_setup() and bots.has(gs.current)
+		and (bool(gs.seats[gs.current]["is_bot"]) or gs.current == stand_in)
+	)
 
 
 ## The outer loop walks consecutive bot seats, the inner one plays a single turn.
@@ -796,7 +999,7 @@ func _maybe_run_bot() -> void:
 func _run_bot_turn() -> void:
 	busy = true
 	var my_game := game_id
-	while gs.is_bot_turn() and gs.winner_seat == -1:
+	while _bot_on_move():
 		_refresh()
 		await get_tree().create_timer(Settings.turn_pause(), false).timeout
 		if my_game != game_id:
@@ -828,6 +1031,9 @@ func _run_bot_turn() -> void:
 			await get_tree().create_timer(Settings.bot_step(), false).timeout
 			if my_game != game_id:
 				return
+		if seat == stand_in and gs.current != seat:
+			bots.erase(seat)
+			stand_in = -1
 	if gs.winner_seat == -1:
 		busy = false
 	_refresh()

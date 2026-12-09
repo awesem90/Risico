@@ -21,6 +21,9 @@ const PHASE_PLACE := "place"
 const PHASE_DEPLOY := "deploy"
 const PHASE_ATTACK := "attack"
 const PHASE_FORTIFY := "fortify"
+## Opening placement for the "everyone at once" start: each territory has one
+## army, bots have placed the rest, and each player places theirs in secret.
+const PHASE_SETUP := "setup"
 
 const UNCLAIMED := -1
 
@@ -43,6 +46,10 @@ var forced_trade: bool = false    ## won cards off a knocked-out seat: trade dow
 ## A capture waiting for the attacker to say how many more armies walk in:
 ## {from, to, min, max}. The minimum has already moved.
 var pending_occupy: Dictionary = {}
+## Emoji left on a territory by whoever just took it: id -> {"e": text, "seat"}.
+## They stay until the start of that player's next turn.
+var marks: Dictionary = {}
+var captured_ids: Array = []      ## territories taken this turn, for marks
 
 var hands: Array = []             ## seat -> Array of card dictionaries
 var deck: Array = []
@@ -60,8 +67,11 @@ func _init(p_seed: int = 0) -> void:
 ## Start a match. Everyone rolls a die and the highest roller places first. By
 ## default the board is then claimed and reinforced one army at a time in turn,
 ## as in the board game; `deal` instead deals the territories out and spreads
-## the opening armies at random, for tests and screenshots.
-func setup(player_count: int, human_seats: Array = [0], deal: bool = false) -> void:
+## the opening armies at random, for tests and screenshots. With `together` as
+## well, the territories are dealt one army each, the bots place the rest of
+## theirs, and every player places their own all at once (PHASE_SETUP).
+func setup(player_count: int, human_seats: Array = [0], deal: bool = false,
+		together: bool = false) -> void:
 	seats.clear()
 	hands.clear()
 	for i in player_count:
@@ -79,6 +89,8 @@ func setup(player_count: int, human_seats: Array = [0], deal: bool = false) -> v
 	turn_number = 1
 	pending_occupy = {}
 	forced_trade = false
+	marks = {}
+	captured_ids = []
 
 	owner.clear()
 	armies.clear()
@@ -92,6 +104,19 @@ func setup(player_count: int, human_seats: Array = [0], deal: bool = false) -> v
 	for i in player_count:
 		setup_left.append(budget)
 
+	if deal and together:
+		_deal_board(player_count, false)
+		current = first_seat
+		for seat in player_count:
+			if seats[seat]["is_bot"]:
+				_bot_place(seat)
+		phase = PHASE_SETUP
+		ticker = "Everyone places their opening armies."
+		if setup_complete():
+			finish_setup()
+		else:
+			changed.emit()
+		return
 	if deal:
 		_deal_board(player_count)
 		current = first_seat
@@ -122,7 +147,7 @@ func _roll_for_first(player_count: int) -> int:
 	return contenders[0]
 
 
-func _deal_board(player_count: int) -> void:
+func _deal_board(player_count: int, spread: bool = true) -> void:
 	var ids := rng.shuffled(Array(World.ids()))
 	for i in ids.size():
 		var id: String = ids[i]
@@ -131,6 +156,8 @@ func _deal_board(player_count: int) -> void:
 		owner[id] = seat
 		armies[id] = 1
 		setup_left[seat] -= 1
+	if not spread:
+		return
 	for seat in player_count:
 		var mine := Rules.territories_of(owner, seat)
 		while setup_left[seat] > 0:
@@ -139,7 +166,72 @@ func _deal_board(player_count: int) -> void:
 
 
 func in_setup() -> bool:
-	return phase == PHASE_CLAIM or phase == PHASE_PLACE
+	return phase == PHASE_CLAIM or phase == PHASE_PLACE or phase == PHASE_SETUP
+
+
+## A bot's opening armies, one at a time onto whichever front needs it most.
+func _bot_place(seat: int) -> void:
+	var keep := current
+	current = seat
+	var brain := Bot.new()
+	while setup_left[seat] > 0:
+		var id := brain._front_choice(self)
+		if id == "":
+			break
+		armies[id] += 1
+		setup_left[seat] -= 1
+	current = keep
+
+
+## Place all of one player's opening armies at once: `placement` maps each of
+## their territories to how many go on it, and must use up exactly what they
+## have left.
+func apply_setup(seat: int, placement: Dictionary) -> bool:
+	if phase != PHASE_SETUP or seat < 0 or seat >= seats.size():
+		return false
+	var total := 0
+	for id in placement:
+		var n := int(placement[id])
+		if owner.get(id, -1) != seat or n < 0:
+			return false
+		total += n
+	if total != int(setup_left[seat]):
+		return false
+	for id in placement:
+		armies[id] += int(placement[id])
+	setup_left[seat] = 0
+	changed.emit()
+	return true
+
+
+func setup_complete() -> bool:
+	for n in setup_left:
+		if int(n) > 0:
+			return false
+	return true
+
+
+## Everyone has placed: the first player starts the war.
+func finish_setup() -> void:
+	if phase != PHASE_SETUP or not setup_complete():
+		return
+	current = first_seat
+	ticker = "The board is set. %s opens the war." % seats[first_seat]["name"]
+	begin_turn()
+
+
+## Leave an emoji on a territory taken this turn. It lasts until the start of
+## this player's next turn, or until someone takes the territory off them.
+func set_mark(id: String, emoji: String) -> bool:
+	if not (id in captured_ids) or owner.get(id, -1) != current:
+		return false
+	emoji = emoji.strip_edges().left(8)
+	if emoji == "":
+		marks.erase(id)
+	else:
+		marks[id] = {"e": emoji, "seat": current}
+	changed.emit()
+	return true
 
 
 ## Put one opening army on an empty territory.
@@ -192,6 +284,10 @@ func begin_turn() -> void:
 	has_fortified = false
 	forced_trade = false
 	pending_occupy = {}
+	captured_ids = []
+	for id in marks.keys():
+		if int(marks[id]["seat"]) == current:
+			marks.erase(id)
 	turn_started.emit(current)
 	changed.emit()
 
@@ -374,6 +470,8 @@ func attack(from_id: String, to_id: String, dice: int = 0) -> Dictionary:
 		armies[to_id] = moved
 		owner[to_id] = current
 		took_territory = true
+		captured_ids.append(to_id)
+		marks.erase(to_id)
 		if most_in > moved:
 			pending_occupy = {"from": from_id, "to": to_id, "min": moved, "max": most_in}
 		ticker = "%s falls." % World.terr_name(to_id)
@@ -478,7 +576,7 @@ func seat_color(seat: int) -> Color:
 
 
 func is_bot_turn() -> bool:
-	return winner_seat == -1 and seats[current]["is_bot"]
+	return winner_seat == -1 and phase != PHASE_SETUP and seats[current]["is_bot"]
 
 
 # --- online ------------------------------------------------------------------
@@ -496,7 +594,8 @@ func to_dict() -> Dictionary:
 		"card_drawn": card_drawn, "has_fortified": has_fortified, "forced_trade": forced_trade,
 		"pending_occupy": pending_occupy.duplicate(), "hands": hands.duplicate(true),
 		"deck": deck.duplicate(true), "discard": discard.duplicate(true),
-		"sets_traded": sets_traded,
+		"sets_traded": sets_traded, "marks": marks.duplicate(true),
+		"captured_ids": captured_ids.duplicate(),
 	}
 
 
@@ -537,6 +636,11 @@ func load_dict(d: Dictionary) -> void:
 	deck = _cards_from(d["deck"])
 	discard = _cards_from(d["discard"])
 	sets_traded = int(d["sets_traded"])
+	marks = {}
+	var m: Dictionary = d.get("marks", {})
+	for id in m:
+		marks[str(id)] = {"e": str(m[id]["e"]), "seat": int(m[id]["seat"])}
+	captured_ids = (d.get("captured_ids", []) as Array).map(func(v): return str(v))
 	changed.emit()
 
 

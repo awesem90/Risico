@@ -83,6 +83,7 @@ func create_room(player_name: String) -> Dictionary:
 	if r["ok"]:
 		code = str(r["data"])
 		my_seat = 0
+		write_notify_config()
 		is_host = true
 		version = 0
 	return r
@@ -95,6 +96,7 @@ func join_room(room_code: String, player_name: String) -> Dictionary:
 	if r["ok"]:
 		code = room_code
 		my_seat = int(r["data"])
+		write_notify_config()
 		is_host = my_seat == 0
 		version = 0
 	return r
@@ -114,6 +116,47 @@ func leave_room() -> void:
 ## newer than what you have.
 func get_room() -> Dictionary:
 	return await call_fn("risico_get_room", {"p_code": code, "p_since": version})
+
+
+## Leave what the Android turn check needs to ask about your games: the
+## server, the publishable key and your token. Written once you play online.
+func write_notify_config() -> void:
+	var f := FileAccess.open("user://notify.json", FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"url": URL, "key": KEY, "token": token, "on": true}))
+
+
+## Every game this phone sits in: [{code, seat, name, status, host, players,
+## current, phase, winner, setup_left, turn_age}].
+func my_games() -> Dictionary:
+	return await call_fn("risico_my_games", {"p_token": token})
+
+
+## Sit back down at a game from the list, without typing its code again.
+func resume(game: Dictionary) -> void:
+	code = str(game["code"])
+	my_seat = int(game["seat"])
+	write_notify_config()
+	is_host = bool(game["host"])
+	version = 0
+	_pending = null
+	push_failed = ""
+
+
+## Forget the room on this device without leaving it on the server.
+func step_out() -> void:
+	code = ""
+	my_seat = -1
+	is_host = false
+	version = 0
+	_pending = null
+
+
+## Send this player's whole opening placement: {territory id: armies}.
+func submit_setup(placement: Dictionary) -> Dictionary:
+	# The version is left alone: the next check fetches the merged board.
+	return await call_fn("risico_submit_setup",
+		{"p_code": code, "p_token": token, "p_place": placement})
 
 
 func start_room(state: Dictionary) -> Dictionary:

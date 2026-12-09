@@ -487,9 +487,91 @@ func _initialize() -> void:
 	test_battle_math()
 	test_setup()
 	test_claiming()
+	test_simultaneous_setup()
+	test_marks()
 	test_cards()
 	test_attack_choices()
 	test_seeding()
 	test_playthrough()
 	print("\n%d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
+
+
+## The "everyone at once" opening: one army per territory, bots done at once,
+## each player sends their whole placement, then the first player opens.
+func test_simultaneous_setup() -> void:
+	print("\nsimultaneous opening")
+	var gs := GameState.new(4242)
+	gs.setup(4, [0, 2], true, true)
+	check("waits in the setup phase", gs.phase == GameState.PHASE_SETUP)
+	var ones := true
+	for id in gs.owner:
+		if gs.seats[gs.owner[id]]["is_bot"] == false and int(gs.armies[id]) != 1:
+			ones = false
+	check("players start with one per territory", ones)
+	check("bots have placed everything", int(gs.setup_left[1]) == 0 and int(gs.setup_left[3]) == 0)
+	var budget := Rules.starting_armies(4)
+	check("bots used their whole budget", Rules.army_total(gs.owner, gs.armies, 1) == budget)
+	var mine := Rules.territories_of(gs.owner, 0)
+	var left := int(gs.setup_left[0])
+	check("players have the rest to place", left == budget - mine.size(), "left %d" % left)
+	check("too few is refused", not gs.apply_setup(0, {mine[0]: left - 1}))
+	var enemy: String = Rules.territories_of(gs.owner, 1)[0]
+	check("someone else's territory is refused", not gs.apply_setup(0, {enemy: left}))
+	check("no turn moves during setup", not gs.is_bot_turn())
+	check("exact placement accepted", gs.apply_setup(0, {mine[0]: left - 2, mine[1]: 2}))
+	check("placed armies land", int(gs.armies[mine[0]]) == left - 1)
+	check("not done until everyone has", not gs.setup_complete())
+	gs.finish_setup()
+	check("finish waits for the last player", gs.phase == GameState.PHASE_SETUP)
+	var theirs := Rules.territories_of(gs.owner, 2)
+	check("second player places", gs.apply_setup(2, {theirs[0]: int(gs.setup_left[2])}))
+	gs.finish_setup()
+	check("then the war starts", gs.phase == GameState.PHASE_DEPLOY and gs.current == gs.first_seat)
+	check("every seat used its budget",
+		Rules.army_total(gs.owner, gs.armies, 0) == budget and Rules.army_total(gs.owner, gs.armies, 2) == budget)
+	var bots_only := GameState.new(77)
+	bots_only.setup(3, [], true, true)
+	check("all bots skip straight to the war", bots_only.phase == GameState.PHASE_DEPLOY)
+
+
+## A conqueror's emoji stays until the start of their next turn.
+func test_marks() -> void:
+	print("\nconquest marks")
+	var gs := GameState.new(5150)
+	gs.setup(3, [], true)
+	var seat := gs.current
+	gs.deploy(Rules.territories_of(gs.owner, seat)[0], gs.pool)
+	gs.set_phase(GameState.PHASE_ATTACK)
+	var from_id := ""
+	var to_id := ""
+	for id in Rules.territories_of(gs.owner, seat):
+		for n in World.neighbours(id):
+			if gs.owner[n] != seat:
+				from_id = id
+				to_id = n
+				break
+		if from_id != "":
+			break
+	check("no mark on what you did not take", not gs.set_mark(to_id, "😎"))
+	gs.armies[from_id] = 30
+	gs.armies[to_id] = 1
+	while gs.owner[to_id] != seat:
+		gs.armies[to_id] = 1
+		gs.attack(from_id, to_id)
+	if not gs.pending_occupy.is_empty():
+		gs.occupy(1)
+	check("mark a captured territory", gs.set_mark(to_id, "😎"))
+	check("the mark is there", gs.marks.has(to_id) and gs.marks[to_id]["e"] == "😎")
+	var copy := GameState.new()
+	copy.load_dict(JSON.parse_string(JSON.stringify(gs.to_dict())))
+	check("marks survive sending", copy.marks.get(to_id, {}).get("e", "") == "😎")
+	gs.set_phase(GameState.PHASE_FORTIFY)
+	gs.end_turn()
+	check("it lingers through the others' turns", gs.marks.has(to_id))
+	var guard := 0
+	while gs.current != seat and guard < 10:
+		gs.current = seat
+		gs.begin_turn()
+		guard += 1
+	check("gone when their next turn starts", not gs.marks.has(to_id))

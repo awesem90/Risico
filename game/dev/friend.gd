@@ -44,6 +44,24 @@ func _run() -> void:
 		if gs.winner_seat != -1:
 			print("game over, winner seat %d" % gs.winner_seat)
 			break
+		if gs.phase == GameState.PHASE_SETUP:
+			if int(gs.setup_left[o.my_seat]) > 0:
+				# Place like a bot would, and send just the additions.
+				var before: Dictionary = gs.armies.duplicate()
+				gs._bot_place(o.my_seat)
+				var place := {}
+				for id in gs.armies:
+					if int(gs.armies[id]) != int(before[id]):
+						place[id] = int(gs.armies[id]) - int(before[id])
+				r = await o.submit_setup(place)
+				print("placed opening armies: %s" % ("ok" if r["ok"] else r["error"]))
+			elif gs.setup_complete() and gs.first_seat == o.my_seat:
+				gs.finish_setup()
+				o.push(gs.to_dict())
+				while o.is_pushing():
+					await create_timer(0.1).timeout
+				print("started the war: %s" % (o.push_failed if o.push_failed != "" else "sent"))
+			continue
 		if gs.current != o.my_seat:
 			continue
 		# My turn: play it out, sending every few actions and at the end.

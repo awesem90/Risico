@@ -40,13 +40,37 @@ if (-not (Test-Path $exe)) { throw "export produced no executable" }
 # the build: Godot appends the pck to the end of the exe, and rewriting PE
 # resources afterwards invalidates it, so the game boots to "pck file missing".
 
+Write-Host "==> android project"
+# Godot's Gradle template goes in game\android\build; Risico's own Android files
+# (the turn notifications) are in android\ and are laid over it every build.
+$template = Join-Path $root "tools\godot\editor_data\export_templates\4.2.2.stable"
+$gradleDir = Join-Path $project "android\build"
+if (-not (Test-Path (Join-Path $gradleDir "build.gradle"))) {
+    New-Item -ItemType Directory -Force -Path $gradleDir | Out-Null
+    Expand-Archive -Path (Join-Path $template "android_source.zip") -DestinationPath $gradleDir -Force
+    New-Item -ItemType File -Force -Path (Join-Path $gradleDir ".gdignore") | Out-Null
+    Copy-Item (Join-Path $template "version.txt") (Join-Path $project "android\.build_version")
+}
+Copy-Item -Path (Join-Path $root "android\*") -Destination $gradleDir -Recurse -Force
+
 Write-Host "==> exporting android"
 # apksigner finds Java through JAVA_HOME, not Godot's editor setting; without it
 # the export still writes an apk, but an unsigned one that won't install.
 $env:JAVA_HOME = "D:\dev\jdk17"
+# The Android project is a Gradle build (it carries the turn notifications);
+# Gradle keeps its cache on D: like the other tools.
+$env:ANDROID_HOME = "D:\dev\android-sdk"
+$env:GRADLE_USER_HOME = "D:\dev\gradle-home"
 $apk = Join-Path $outDir "Risico.apk"
 if (Test-Path $apk) { Remove-Item $apk }
+$gradleApk = Join-Path $gradleDir "build\outputs\apk\debug\android_debug.apk"
+if (Test-Path $gradleApk) { Remove-Item $gradleApk }
 & $godot --headless --path $project --export-debug "Android" $apk
+# Gradle's own copy step can skip itself as "up to date"; take the apk from
+# Gradle's output when that happens.
+if (-not (Test-Path $apk) -and (Test-Path $gradleApk)) { Copy-Item $gradleApk $apk }
+# The Gradle daemon would otherwise keep running and hold this script's output open.
+& (Join-Path $gradleDir "gradlew.bat") -p $gradleDir --stop *> $null
 if (-not (Test-Path $apk)) { throw "export produced no apk" }
 
 $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)

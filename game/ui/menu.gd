@@ -145,6 +145,73 @@ func show_main() -> void:
 	_button("New Game", show_new, not can_resume)
 	_button("Join Game", show_join)
 	_button("Settings", show_settings)
+	_load_games(_page)
+
+
+## The online games this phone is in, fetched from the server by its player
+## token, so they survive closing the app. Tap one to sit back down.
+func _load_games(page: int) -> void:
+	if online == null:
+		return
+	var r := await online.my_games()
+	if page != _page or not r["ok"] or not (r["data"] is Array):
+		return
+	var games: Array = (r["data"] as Array).slice(0, 5)
+	if games.is_empty():
+		return
+	_gap(6)
+	_section("Your games")
+	for g in games:
+		var game: Dictionary = g
+		var b := Kit.chip("%s   %s" % [str(game["code"]), _game_line(game)], _game_waits_on_me(game))
+		b.custom_minimum_size = Vector2(0, 50)
+		b.add_theme_font_size_override("font_size", 17)
+		b.pressed.connect(func(): _open_game(game, b))
+		column.add_child(b)
+
+
+func _game_waits_on_me(g: Dictionary) -> bool:
+	if str(g["status"]) != "playing" or g["winner"] == null or int(g["winner"]) != -1:
+		return false
+	if str(g["phase"]) == "setup":
+		return g["setup_left"] != null and int(g["setup_left"]) > 0
+	return int(g["current"]) == int(g["seat"])
+
+
+func _game_line(g: Dictionary) -> String:
+	if str(g["status"]) == "lobby":
+		return "waiting room"
+	if g["winner"] != null and int(g["winner"]) != -1:
+		return "you won" if int(g["winner"]) == int(g["seat"]) else "finished"
+	if _game_waits_on_me(g):
+		return "your move!"
+	if str(g["phase"]) == "setup":
+		return "placing armies"
+	var who := "seat %d" % int(g["current"])
+	for p in g["players"]:
+		if int(p["seat"]) == int(g["current"]):
+			who = str(p["name"])
+	return "%s to move" % who
+
+
+func _open_game(game: Dictionary, b: Button) -> void:
+	b.disabled = true
+	online.resume(game)
+	var r := await online.get_room()
+	if not is_inside_tree():
+		return
+	if not r["ok"] or r["data"] == null:
+		online.step_out()
+		b.disabled = false
+		_show_error(r["error"] if not r["ok"] else "That game is gone.")
+		return
+	var room: Dictionary = r["data"]
+	if str(room["status"]) == "playing" and room["state"] != null:
+		online.version = int(room["version"])
+		hide()
+		online_started.emit(room["state"])
+	else:
+		show_lobby(room["players"])
 
 
 func show_new() -> void:
@@ -156,7 +223,8 @@ func show_new() -> void:
 	_text("%d %s, set in Settings." % [Settings.opponents,
 		"opponent" if Settings.opponents == 1 else "opponents"], 14)
 	_gap(10)
-	var name_field := _field("Your name", Settings.player_name)
+	_text("Your nickname in this game", 14)
+	var name_field := _field("Nickname", Settings.player_name)
 	var b := _button("Online with friends", Callable())
 	b.pressed.connect(func(): _create(name_field, b))
 	_text("You get a code to share. Up to six players; bots fill the empty seats.", 14)
@@ -186,7 +254,8 @@ func show_join() -> void:
 	_gap(6)
 	var code := _field("Game code", "")
 	code.max_length = 5
-	var name_field := _field("Your name", Settings.player_name)
+	_text("Your nickname in this game", 14)
+	var name_field := _field("Nickname", Settings.player_name)
 	var b := _button("Join", Callable(), true)
 	b.pressed.connect(func(): _join(code, name_field, b))
 	_text("Ask the friend who opened the game for its five-letter code.", 14)
@@ -248,6 +317,7 @@ func show_lobby(players: Array = []) -> void:
 		var start := _button("Start", func(): _start(players), true)
 		start.disabled = players.size() + _bots < 2
 	_button("Leave", func(): online.leave_room(); show_main())
+	_button("Back to menu", func(): online.step_out(); show_main())
 	_poll_lobby(page, players)
 
 
@@ -289,10 +359,9 @@ func _start(players: Array) -> void:
 		top = maxi(top, int(p["seat"]) + 1)
 	var count := clampi(maxi(top, players.size() + _bots), 2, 6)
 	var gs := GameState.new()
-	gs.setup(count, humans, true)
+	gs.setup(count, humans, true, true)
 	for seat in names:
 		gs.seats[seat]["name"] = names[seat]
-	gs.ticker = "%s rolled highest and opens. The board is dealt." % gs.seat_name(gs.first_seat)
 	_page += 1
 	var r := await online.start_room(gs.to_dict())
 	if r["ok"]:

@@ -24,6 +24,10 @@ var state: GameState
 var selected := ""
 var source := ""
 var targets: Dictionary = {}     ## territory id -> true: where you may act to
+## Armies drafted onto territories but not yet sent: id -> count. They show in
+## the token, with a gold ring so you can see what you have added.
+var extra: Dictionary = {}
+var viewer := -1                 ## the seat this device plays
 
 var view_scale := 1.0
 var view_offset := Vector2.ZERO
@@ -111,10 +115,10 @@ func min_scale() -> float:
 ## Fill the screen top to bottom, centred sideways on `focus` (a map point),
 ## as Landrule opens on your own part of the world.
 func fit_view(focus: Vector2 = Vector2.INF) -> void:
-	if size.x < 2.0 or size.y < 2.0:
-		return
 	if focus != Vector2.INF:
 		_focus = focus
+	if size.x < 2.0 or size.y < 2.0:
+		return
 	view_scale = fill_scale()
 	var centre := _focus if _focus != Vector2.INF else World.board_size() * 0.5
 	view_offset = size * 0.5 - centre * view_scale
@@ -363,11 +367,44 @@ func _draw_armies() -> void:
 		draw_circle(c, r - 1.2, Palette.RIM)
 		draw_circle(c, r - 3.2, col)
 		draw_arc(c, r - 3.2, 0.0, TAU, 36, Palette.BORDER_INK.lerp(col, 0.4), 1.0, true)
-		var text := str(int(state.armies[id]))
+		var added := int(extra.get(id, 0))
+		if added > 0:
+			draw_arc(c, r + 3.0, 0.0, TAU, 40, Palette.BORDER_INK, 5.0, true)
+			draw_arc(c, r + 3.0, 0.0, TAU, 40, Palette.TARGET, 3.0, true)
+		var text := str(int(state.armies[id]) + added)
+		# While everyone places in secret, the others' stacks stay hidden.
+		if state.phase == GameState.PHASE_SETUP and seat != viewer:
+			text = "?"
 		var size_pt := pt if text.length() < 3 else int(pt * 0.78)
 		var m := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt)
 		draw_string(f, c + Vector2(-m.x * 0.5, size_pt * 0.36), text,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, size_pt, Palette.text_on(col))
+	_draw_marks(r)
+
+
+## Emoji the conqueror left, perched on the top right of the army token.
+func _draw_marks(r: float) -> void:
+	var f := emoji_font()
+	var pt := int(round(r * 1.5))
+	for id in state.marks:
+		var c := to_screen(World.centroid(id)) + Vector2(r * 0.85, -r * 0.95)
+		if c.x < -r * 2 or c.x > size.x + r * 2 or c.y < -r * 2 or c.y > size.y + r * 2:
+			continue
+		var e: String = state.marks[id]["e"]
+		var m := f.get_string_size(e, HORIZONTAL_ALIGNMENT_LEFT, -1, pt)
+		draw_string(f, c + Vector2(-m.x * 0.5, pt * 0.38), e, HORIZONTAL_ALIGNMENT_LEFT, -1, pt)
+
+
+static var _emoji: Font
+
+
+## The phone's own colour emoji font.
+static func emoji_font() -> Font:
+	if _emoji == null:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", "sans-serif"])
+		_emoji = sf
+	return _emoji
 
 
 func _dotted(from: Vector2, to: Vector2, color: Color, width: float, dash: float, gap: float) -> void:

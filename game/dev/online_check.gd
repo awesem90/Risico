@@ -85,7 +85,41 @@ func _run() -> void:
 	r = await other.get_room()
 	check("the others see the move", r["ok"] and r["data"]["state"]["ticker"] == "moved")
 
-	# Clean up: the room is closed by the leave call only in the lobby, so this
-	# one just ages out after two days.
+	r = await guest.my_games()
+	var listed: Array = (r["data"] as Array).filter(func(g): return g["code"] == host.code) if r["ok"] else []
+	check("the game is in the guest's list", listed.size() == 1 and int(listed[0]["seat"]) == 1, str(r))
+	r = await stranger.my_games()
+	check("a stranger lists nothing", r["ok"] and (r["data"] as Array).is_empty(), str(r))
+
+	# The "everyone at once" opening, in a second room.
+	r = await host.create_room("Host")
+	r = await guest.join_room(host.code, "Guest")
+	var sg := GameState.new()
+	sg.setup(3, [0, 1], true, true)
+	r = await host.start_room(sg.to_dict())
+	check("a placing game starts", r["ok"], str(r))
+	var mine := Rules.territories_of(sg.owner, 1)
+	var left := int(sg.setup_left[1])
+	r = await guest.submit_setup({mine[0]: left - 1})
+	check("too few armies are refused", not r["ok"], str(r["error"]))
+	r = await guest.submit_setup({Rules.territories_of(sg.owner, 0)[0]: left})
+	check("someone else's territory is refused", not r["ok"], str(r["error"]))
+	r = await stranger.submit_setup({mine[0]: left})
+	check("a stranger cannot place", not r["ok"], str(r["error"]))
+	r = await guest.submit_setup({mine[0]: left - 2, mine[1]: 2})
+	check("an exact placement goes in", r["ok"], str(r))
+	r = await guest.submit_setup({mine[0]: left})
+	check("placing twice is refused", not r["ok"], str(r["error"]))
+	host.version = 1
+	r = await host.get_room()
+	var st: Dictionary = r["data"]["state"] if r["ok"] and r["data"]["state"] != null else {}
+	check("the host sees the merged board",
+		not st.is_empty() and int(st["setup_left"][1]) == 0
+		and int(st["armies"][mine[0]]) == 1 + left - 2 and int(st["armies"][mine[1]]) == 3,
+		str(st.get("setup_left", "")))
+	check("the clock is reported", r["ok"] and r["data"].has("turn_age"))
+
+	# Clean up: the room is closed by the leave call only in the lobby, so these
+	# age out after a month.
 	print("%s" % ("all good" if failures == 0 else "%d failed" % failures))
 	quit(0 if failures == 0 else 1)

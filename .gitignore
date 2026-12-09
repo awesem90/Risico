@@ -3,8 +3,12 @@ game/.godot/
 *.import.tmp
 
 # Build output
-build/
+/build/
 
 # Large binaries (Godot editor, export templates, helper tools) - fetch locally
 tools/
 *.exe
+
+# Godot Android build template, installed by build.ps1 from the export
+# templates; our own Android files live in android/ and are copied over it.
+game/android/
