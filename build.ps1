@@ -52,6 +52,12 @@ if (-not (Test-Path (Join-Path $gradleDir "build.gradle"))) {
     Copy-Item (Join-Path $template "version.txt") (Join-Path $project "android\.build_version")
 }
 Copy-Item -Path (Join-Path $root "android\*") -Destination $gradleDir -Recurse -Force
+# Without a Gradle daemon the export ends when the build does; a daemon keeps
+# Godot (and so this script) waiting forever.
+$props = Join-Path $gradleDir "gradle.properties"
+if (-not (Select-String -Path $props -Pattern "org.gradle.daemon" -Quiet)) {
+    Add-Content -Path $props -Value "`norg.gradle.daemon=false"
+}
 
 Write-Host "==> exporting android"
 # apksigner finds Java through JAVA_HOME, not Godot's editor setting; without it
@@ -69,8 +75,6 @@ if (Test-Path $gradleApk) { Remove-Item $gradleApk }
 # Gradle's own copy step can skip itself as "up to date"; take the apk from
 # Gradle's output when that happens.
 if (-not (Test-Path $apk) -and (Test-Path $gradleApk)) { Copy-Item $gradleApk $apk }
-# The Gradle daemon would otherwise keep running and hold this script's output open.
-& (Join-Path $gradleDir "gradlew.bat") -p $gradleDir --stop *> $null
 if (-not (Test-Path $apk)) { throw "export produced no apk" }
 
 $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
